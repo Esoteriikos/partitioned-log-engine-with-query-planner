@@ -1,0 +1,199 @@
+// Package api is the HTTP front of the engine.
+//
+//	POST /ingest            body: one JSON object per line
+//	GET  /query?q=&limit=   JSON: count, lines, stats
+//	GET  /explain?q=        text plan
+//	GET  /status            engine counters
+//	GET  /health            200 when up
+//	GET  /ready             200 when caught up (replica) or always (primary)
+//	GET  /wal?from=&max=    WAL records as JSON lines, for replicas
+//	POST /seal              seal every active segment
+package api
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/engine"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
+)
+
+// Server serves one engine.
+type Server struct {
+	E     *engine.Engine
+	Ready func() (bool, string) // nil means always ready
+	mux   *http.ServeMux
+}
+
+// New builds the handler.
+func New(e *engine.Engine) *Server {
+	s := &Server{E: e, mux: http.NewServeMux()}
+	s.mux.HandleFunc("POST /ingest", s.ingest)
+	s.mux.HandleFunc("GET /query", s.query)
+	s.mux.HandleFunc("GET /explain", s.explain)
+	s.mux.HandleFunc("GET /status", s.status)
+	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	s.mux.HandleFunc("GET /ready", s.ready)
+	s.mux.HandleFunc("GET /wal", s.walStream)
+	s.mux.HandleFunc("POST /seal", s.seal)
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
+	sc := bufio.NewScanner(r.Body)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	var batch [][]byte
+	var total engine.IngestResult
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		res, err := s.E.Ingest(batch)
+		total.Accepted += res.Accepted
+		total.Rejected += res.Rejected
+		total.LastSeq = res.LastSeq
+		if len(total.Errors) < 5 {
+			total.Errors = append(total.Errors, res.Errors...)
+		}
+		batch = batch[:0]
+		return err
+	}
+	for sc.Scan() {
+		line := sc.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		batch = append(batch, append([]byte(nil), line...))
+		if len(batch) >= 5000 {
+			if err := flush(); err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := flush(); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, total)
+}
+
+// QueryResponse is the JSON shape of /query.
+type QueryResponse struct {
+	Count   int               `json:"count"`
+	Lines   []json.RawMessage `json:"lines"`
+	Stats   engine.ScanStats  `json:"stats"`
+	Elapsed string            `json:"elapsed"`
+}
+
+func (s *Server) query(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	limit := 100
+	if l := r.URL.Query().Get("limit"); l != "" {
+		limit, _ = strconv.Atoi(l)
+	}
+	res, err := s.E.Query(q, engine.QueryOptions{Limit: limit, NoPushdown: r.URL.Query().Get("pushdown") == "off"})
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	out := QueryResponse{Count: res.Count, Stats: res.Stats, Elapsed: res.Elapsed.String(), Lines: make([]json.RawMessage, 0, len(res.Lines))}
+	for _, l := range res.Lines {
+		out.Lines = append(out.Lines, json.RawMessage(l))
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) explain(w http.ResponseWriter, r *http.Request) {
+	plan, err := s.E.Explain(r.URL.Query().Get("q"), engine.QueryOptions{NoPushdown: r.URL.Query().Get("pushdown") == "off"})
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprint(w, plan)
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, s.E.Stats())
+}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	if s.Ready == nil {
+		writeJSON(w, 200, map[string]any{"ready": true})
+		return
+	}
+	ok, why := s.Ready()
+	code := 200
+	if !ok {
+		code = 503
+	}
+	writeJSON(w, code, map[string]any{"ready": ok, "detail": why})
+}
+
+func (s *Server) seal(w http.ResponseWriter, r *http.Request) {
+	n, err := s.E.Seal()
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"sealed": n, "stats": s.E.Stats()})
+}
+
+// WALFrame is one record on the /wal stream.
+type WALFrame struct {
+	Seq  uint64          `json:"seq"`
+	Key  string          `json:"key"`
+	Line json.RawMessage `json:"line"`
+}
+
+func (s *Server) walStream(w http.ResponseWriter, r *http.Request) {
+	wl := s.E.WAL()
+	if wl == nil {
+		http.Error(w, "no WAL (read-only engine)", 400)
+		return
+	}
+	from, _ := strconv.ParseUint(r.URL.Query().Get("from"), 10, 64)
+	max := 10000
+	if m := r.URL.Query().Get("max"); m != "" {
+		max, _ = strconv.Atoi(m)
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("X-Last-Seq", strconv.FormatUint(wl.LastSeq(), 10))
+	w.Header().Set("X-Oldest-Seq", strconv.FormatUint(wl.OldestSeq(), 10))
+	enc := json.NewEncoder(w)
+	_, err := wl.Read(from, max, func(rec wal.Record) error {
+		return enc.Encode(WALFrame{Seq: rec.Seq, Key: rec.Key, Line: json.RawMessage(rec.Line)})
+	})
+	if err == wal.ErrSeqGone {
+		// headers already sent for a streaming body; signal in a trailer line
+		enc.Encode(map[string]string{"error": "sequence gone", "oldest": strconv.FormatUint(wl.OldestSeq(), 10)})
+	}
+}
+
+// ListenAndServe runs the server until the context is done.
+func (s *Server) ListenAndServe(addr string) (*http.Server, error) {
+	srv := &http.Server{Addr: addr, Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	ln, err := listen(addr)
+	if err != nil {
+		return nil, err
+	}
+	go srv.Serve(ln)
+	return srv, nil
+}
