@@ -1,5 +1,6 @@
 // Command plog is the CLI for the partitioned log engine.
 //
+//	plog demo                                    run every feature on generated lines
 //	plog serve   --dir DATA --addr :8080         run the engine with the HTTP API
 //	plog ingest  (--addr URL | --dir DATA) FILE  load JSON lines (- for stdin)
 //	plog query   (--addr URL | --dir DATA) -q Q  run a filter
@@ -51,6 +52,7 @@ var commands = map[string]func([]string, io.Writer) error{}
 func init() {
 	commands["serve"] = cmdServe
 	commands["replica"] = cmdReplica
+	commands["demo"] = cmdDemo
 	commands["convert"] = cmdConvert
 	commands["ingest"] = cmdIngest
 	commands["snapshot"] = cmdSnapshot
