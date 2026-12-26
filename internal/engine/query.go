@@ -17,6 +17,7 @@ import (
 type QueryOptions struct {
 	Limit      int  // max lines returned; 0 means count only
 	NoPushdown bool // read every block of every partition and use no index
+	NoPruning  bool // look into every partition, whatever its key and time
 	Now        time.Time
 }
 
@@ -43,6 +44,7 @@ type Result struct {
 	Stats   ScanStats     `json:"stats"`
 	Elapsed time.Duration `json:"elapsed_ns"`
 	Plan    string        `json:"plan,omitempty"`
+	Work    planner.Work  `json:"-"`
 }
 
 // target is one partition a query must look at.
@@ -110,8 +112,8 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 		return nil, err
 	}
 	f := planner.Compile(ex)
-	targets, pruned := e.snapshot(ex, !opts.NoPushdown)
-	res := &Result{}
+	targets, pruned := e.snapshot(ex, !opts.NoPushdown && !opts.NoPruning)
+	res := &Result{Work: planner.Work{Queries: 1}}
 	res.Stats.PartitionsPruned = pruned
 	res.Stats.Partitions = len(targets)
 	popts := planner.Options{FullScan: opts.NoPushdown}
@@ -148,6 +150,9 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 			}
 		}
 	}
+	res.Work.Segments = float64(res.Stats.Segments)
+	res.Work.Blocks = float64(res.Stats.Blocks)
+	res.Work.Rows = float64(len(res.Lines))
 	res.Elapsed = time.Since(start)
 	return res, nil
 }
@@ -158,6 +163,7 @@ func scanBlocks(r *segment.Reader, pl *planner.SegmentPlan, opts QueryOptions, r
 		b := m.Blocks[bi]
 		res.Stats.Blocks++
 		res.Stats.RowsEvaluated += b.Rows
+		res.Work.BlockRows += float64(b.Rows)
 		cache := map[string][]segment.Value{}
 		col := func(f string) ([]segment.Value, bool, error) {
 			if v, ok := cache[f]; ok {
@@ -168,6 +174,8 @@ func scanBlocks(r *segment.Reader, pl *planner.SegmentPlan, opts QueryOptions, r
 				return nil, ok, err
 			}
 			res.Stats.BytesRead += int64(n)
+			res.Work.Values += float64(len(vals))
+			res.Work.ColBytes += float64(m.Blocks[bi].Size(f))
 			cache[f] = vals
 			return vals, true, nil
 		}
@@ -191,6 +199,7 @@ func scanBlocks(r *segment.Reader, pl *planner.SegmentPlan, opts QueryOptions, r
 				return err
 			}
 			res.Stats.BytesRead += int64(n)
+			res.Work.RawBytes += float64(b.Raw.RLen)
 			for i, ok := range matches {
 				if ok {
 					res.Lines = append(res.Lines, append([]byte(nil), lines[i]...))
@@ -258,7 +267,7 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	}
 	f := planner.Compile(ex)
 	popts := planner.Options{FullScan: opts.NoPushdown, Explain: true}
-	targets, pruned := e.snapshot(ex, !opts.NoPushdown)
+	targets, pruned := e.snapshot(ex, !opts.NoPushdown && !opts.NoPruning)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "query: %s\n", ex)
 	lo, hi := planner.TimeRange(ex, e.cfg.TSField)
@@ -272,10 +281,12 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	var segs, skipped, blocks, blocksSkipped int
 	var total, est int64
 	var estRows int
+	work := planner.Work{Queries: 1}
 	for _, t := range targets {
 		fmt.Fprintf(&sb, "partition %s/%s\n", t.p.key, t.p.hour)
 		for _, sg := range t.sealed {
 			pl := f.Plan(sg.reader, popts)
+			work.Add(pl.Est)
 			total += pl.TotalBytes
 			segs++
 			name := filepath.Base(sg.reader.Path())
@@ -296,6 +307,8 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 		}
 		for _, tl := range t.tails {
 			pl := f.Plan(tl.r, popts)
+			work.Add(pl.Est)
+			work.Values += float64(len(tl.rows))
 			segs++
 			blocks += len(pl.Blocks)
 			blocksSkipped += pl.BlockSkips
@@ -311,7 +324,31 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	}
 	fmt.Fprintf(&sb, "segments: %d, skipped %d; blocks to scan: %d, skipped %d\n", segs, skipped, blocks, blocksSkipped)
 	fmt.Fprintf(&sb, "estimated read: %s of %s (%.1f%%), rows to evaluate <= %d\n", fmtBytes(est), fmtBytes(total), pct, estRows)
+	fmt.Fprintf(&sb, "expected: about %.0f lines in %.2f ms\n", work.Rows, planner.Measured.Time(work).Seconds()*1000)
 	return sb.String(), nil
+}
+
+// Estimate returns the work q is expected to take, without doing it.
+func (e *Engine) Estimate(q string, opts QueryOptions) (est planner.Work, err error) {
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
+	ex, err := query.Parse(q, query.Options{TSField: e.cfg.TSField, Now: opts.Now})
+	if err != nil {
+		return est, err
+	}
+	est.Queries = 1
+	f := planner.Compile(ex)
+	targets, _ := e.snapshot(ex, !opts.NoPushdown && !opts.NoPruning)
+	for _, t := range targets {
+		for _, s := range t.sealed {
+			est.Add(f.Plan(s.reader, planner.Options{FullScan: opts.NoPushdown, Explain: true}).Est)
+		}
+		for _, tl := range t.tails {
+			est.Add(f.Plan(tl.r, planner.Options{FullScan: opts.NoPushdown, Explain: true}).Est)
+		}
+	}
+	return est, nil
 }
 
 func fmtMS(ms int64) string {

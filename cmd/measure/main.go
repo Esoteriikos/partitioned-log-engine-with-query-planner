@@ -6,6 +6,12 @@
 //	sh scripts/fetch_access_log.sh
 //	go run ./cmd/measure --data access    --out results/access.json
 //	go run ./cmd/measure --data generated --out results/generated.json
+//
+// Two more studies look inside the engine: what each kind of index is worth,
+// and how well the planner predicts the time a query takes.
+//
+//	go run ./cmd/measure --study indexes --data access --out results/indexes-access.json
+//	go run ./cmd/measure --study cost --out results/cost.json
 package main
 
 import (
@@ -164,7 +170,17 @@ func run() error {
 	repeats := flag.Int("ingest-repeats", 3, "timed ingests per system")
 	rounds := flag.Int("rounds", 20, "times each query runs on each system")
 	out := flag.String("out", "", "result file")
+	study := flag.String("study", "systems", "systems, indexes or cost")
 	flag.Parse()
+	switch *study {
+	case "indexes":
+		return studyIndexes(*name, *lines, *ingestLines, *repeats, *rounds, *out)
+	case "cost":
+		return studyCost(*lines, *rounds, *out)
+	case "systems":
+	default:
+		return fmt.Errorf("unknown study %q", *study)
+	}
 	ds, ok := datasets[*name]
 	if !ok || *out == "" {
 		return fmt.Errorf("give --out and --data access or --data generated")
@@ -203,13 +219,9 @@ func run() error {
 		return err
 	}
 	if ds.name == "generated" {
-		var doc struct {
-			ID string `json:"request_id"`
-		}
-		if err := json.Unmarshal(middle, &doc); err != nil {
+		if err := requestID(&ds, middle); err != nil {
 			return err
 		}
-		ds.questions[0] = question{"one request id", fmt.Sprintf("request_id = %q", doc.ID), fmt.Sprintf("request_id = '%s'", doc.ID), []string{fmt.Sprintf(`"request_id":"%s"`, doc.ID)}}
 	}
 	lite, err := startSQLite()
 	if err != nil {
@@ -309,18 +321,34 @@ func run() error {
 			rep.Queries[qi].Times[s] = summarise(d)
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
-		return err
-	}
-	js, err := json.MarshalIndent(rep, "", " ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(*out, append(js, '\n'), 0o644); err != nil {
+	if err := writeJSON(*out, rep); err != nil {
 		return err
 	}
 	fmt.Print(markdown(&rep))
 	return nil
+}
+
+// requestID makes the first question ask for the request in line.
+func requestID(ds *dataset, line []byte) error {
+	var doc struct {
+		ID string `json:"request_id"`
+	}
+	if err := json.Unmarshal(line, &doc); err != nil {
+		return err
+	}
+	ds.questions[0] = question{"one request id", fmt.Sprintf("request_id = %q", doc.ID), fmt.Sprintf("request_id = '%s'", doc.ID), []string{fmt.Sprintf(`"request_id":"%s"`, doc.ID)}}
+	return nil
+}
+
+func writeJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	js, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(js, '\n'), 0o644)
 }
 
 func config(ds dataset, dir string, p wal.Policy) engine.Config {
