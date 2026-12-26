@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -299,16 +300,27 @@ func (e *Engine) Apply(recs []wal.Record) error {
 	e.mu.RLock()
 	next := e.added + 1
 	e.mu.RUnlock()
-	rows := make([]segment.Row, len(recs))
 	for i, rec := range recs {
 		if rec.Seq != next+uint64(i) {
 			return fmt.Errorf("%w: want sequence %d, got %d", ErrGap, next+uint64(i), rec.Seq)
 		}
-		row, err := segment.ParseLine(rec.Line, segment.ParseOptions{TSField: e.cfg.TSField, KeyField: e.cfg.KeyField, Now: func() time.Time { return time.UnixMilli(rec.TS) }})
-		if err != nil {
-			return fmt.Errorf("engine: replicated record %d: %w", rec.Seq, err)
+	}
+	// The primary parses on as many cores as it has writers. One core here
+	// would not keep up with it.
+	const chunk = 1000
+	rows := make([]segment.Row, len(recs))
+	err := parallel.Each((len(recs)+chunk-1)/chunk, runtime.GOMAXPROCS(0), func(c int) error {
+		for i := c * chunk; i < min((c+1)*chunk, len(recs)); i++ {
+			row, err := segment.ParseLine(recs[i].Line, segment.ParseOptions{TSField: e.cfg.TSField, KeyField: e.cfg.KeyField, Now: func() time.Time { return time.UnixMilli(recs[i].TS) }})
+			if err != nil {
+				return fmt.Errorf("engine: replicated record %d: %w", recs[i].Seq, err)
+			}
+			rows[i] = row
 		}
-		rows[i] = row
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if _, err := e.store(recs, rows); err != nil {
 		return err

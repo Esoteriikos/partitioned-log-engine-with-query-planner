@@ -25,7 +25,7 @@ type Options struct {
 	Poll    time.Duration // wait between polls once caught up; default 100ms
 	MaxLag  uint64        // records behind and still ready; default 0
 	Stale   time.Duration // not ready after this long without the primary; default 3s
-	Batch   int           // records per request; default 10000
+	Batch   int           // records per request; default 10000, and up to maxBatch when further behind
 }
 
 // Follower copies a primary's log into a local engine.
@@ -39,6 +39,10 @@ type Follower struct {
 	contact time.Time // when that was
 	err     error     // why the last attempt failed
 }
+
+// maxBatch is the most the primary sends at once. Every request waits for an
+// fsync here, so a replica that is far behind asks for more at a time.
+const maxBatch = 100000
 
 // ErrDiverged means following further would mix two histories. It does not
 // go away by retrying: the replica needs a fresh directory or a snapshot.
@@ -88,7 +92,13 @@ func (f *Follower) Run(ctx context.Context) error {
 // step fetches and applies one batch.
 func (f *Follower) step(ctx context.Context) (int, error) {
 	applied := f.e.AppliedSeq()
-	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/wal?from=%d&max=%d", f.opts.Primary, applied+1, f.opts.Batch), nil)
+	batch := uint64(f.opts.Batch)
+	f.mu.Lock()
+	if f.last > applied {
+		batch = max(batch, min(f.last-applied, maxBatch))
+	}
+	f.mu.Unlock()
+	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/wal?from=%d&max=%d", f.opts.Primary, applied+1, batch), nil)
 	if err != nil {
 		return 0, err
 	}
