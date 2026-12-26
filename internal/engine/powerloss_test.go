@@ -30,7 +30,7 @@ func TestPowerLoss(t *testing.T) {
 				full.life(0)
 				total := full.disk.Ops()
 				cuts, failed := 0, 0
-				for cut := 1; cut <= total && failed < 3; cut++ {
+				for cut := 1; cut <= total && failed < 3; cut += cutStep {
 					run := &powerRun{t: t, policy: policy, disk: vfstest.New(), r: rand.New(rand.NewSource(int64(cut)))}
 					for life := 0; life < 3; life++ {
 						at := cut

@@ -36,9 +36,26 @@ jobs:
           curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:19000/minio/health/live
           grep '^PLOG_S3_' .env.example >> "$GITHUB_ENV"
       - run: go test ${{ matrix.flags }} ./...
+      - name: Every power cut, without the race detector
+        if: runner.os == 'Linux'
+        run: go test ./internal/engine -run PowerLoss -v | grep -v '=== '
       - name: Every system returns the same rows
         if: runner.os == 'Linux'
         run: go run ./cmd/measure --lines 50000 --ingest-lines 10000 --ingest-repeats 1 --rounds 1 --out /tmp/generated.json
+
+  # Shuts a real ext4 volume down under the server.
+  power-loss:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          go test -c -o /tmp/plog.test ./cmd/plog
+          mkdir -p /tmp/ext4
+          sudo PLOG_EXT4_DIR=/tmp/ext4 /tmp/plog.test -test.run TestPowerLossExt4 -test.v
 
   # Runs the benchmarks on the base branch and on the change, on one machine.
   compare:
