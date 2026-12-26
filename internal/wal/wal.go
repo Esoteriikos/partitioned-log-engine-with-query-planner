@@ -166,7 +166,7 @@ func Open(opts Options) (*WAL, error) {
 	if opts.FS == nil {
 		opts.FS = vfs.OS
 	}
-	if err := opts.FS.Mkdir(opts.Dir); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := vfs.MkdirAll(opts.FS, filepath.Dir(opts.Dir), opts.Dir); err != nil {
 		return nil, err
 	}
 	w := &WAL{opts: opts, fs: opts.FS, wake: make(chan struct{}, 1), done: make(chan struct{}), nextSeq: 1}
@@ -479,7 +479,10 @@ func (w *WAL) rotateLocked() error {
 	if err != nil {
 		return err
 	}
-	w.fs.SyncDir(w.opts.Dir)
+	if err := w.fs.SyncDir(w.opts.Dir); err != nil {
+		f.Close()
+		return err
+	}
 	w.f = f
 	w.buf = bufio.NewWriterSize(f, 256<<10)
 	w.size = 0

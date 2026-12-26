@@ -91,6 +91,7 @@ type partition struct {
 	sealing   []*segment.Builder // finished and waiting for their file, still queryable
 	sealed    []*sealedSeg
 	nextID    int
+	dirSafe   bool // dir exists and its name is durable
 }
 
 type sealedSeg struct {
@@ -134,6 +135,9 @@ func Open(cfg Config) (*Engine, error) {
 	e := &Engine{cfg: cfg, parts: map[string]*partition{}}
 	if cfg.FS == vfs.OS {
 		if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := vfs.OS.SyncDir(filepath.Dir(cfg.Dir)); err != nil {
 			return nil, err
 		}
 		lock, err := lockDir(cfg.Dir)
@@ -495,11 +499,15 @@ func (p *partition) finishActive() {
 }
 
 // sealBuilder writes one finished builder. Only this function, called by one
-// goroutine per partition under sealMu, changes p.nextID and p.sealed.
+// goroutine per partition under sealMu, changes p.nextID, p.dirSafe
+// and p.sealed.
 func (e *Engine) sealBuilder(p *partition, b *segment.Builder) error {
 	path := filepath.Join(p.dir, fmt.Sprintf("seg-%06d.seg", p.nextID))
-	if err := mkdirs(e.cfg.FS, e.cfg.Dir, p.dir); err != nil {
-		return err
+	if !p.dirSafe {
+		if err := vfs.MkdirAll(e.cfg.FS, e.cfg.Dir, p.dir); err != nil {
+			return err
+		}
+		p.dirSafe = true
 	}
 	m, err := b.Seal(path)
 	if err != nil {
@@ -521,19 +529,6 @@ func (e *Engine) sealBuilder(p *partition, b *segment.Builder) error {
 	p.sealing = slices.DeleteFunc(slices.Clone(p.sealing), func(x *segment.Builder) bool { return x == b })
 	p.sealed = append(p.sealed, &sealedSeg{entry: entry, reader: r})
 	e.manifest.Segments = append(e.manifest.Segments, entry)
-	return nil
-}
-
-func mkdirs(fsys vfs.FS, root, dir string) error {
-	if dir == root {
-		return nil
-	}
-	if err := mkdirs(fsys, root, filepath.Dir(dir)); err != nil {
-		return err
-	}
-	if err := fsys.Mkdir(dir); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
 	return nil
 }
 

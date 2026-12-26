@@ -363,8 +363,7 @@ func (b *Builder) Seal(path string) (*Meta, error) {
 	if err := b.opts.FS.Rename(tmp, path); err != nil {
 		return nil, err
 	}
-	b.opts.FS.SyncDir(filepath.Dir(path))
-	return m, nil
+	return m, b.opts.FS.SyncDir(filepath.Dir(path))
 }
 
 // headerLen is the fixed prefix before block data.
