@@ -77,7 +77,8 @@ type Meta struct {
 	Blooms    map[string][]byte      `json:"blooms"`
 	Fields    map[string]*FieldStats `json:"fields"`
 	TSField   string                 `json:"ts_field"`
-	NoIndexes bool                   `json:"no_indexes,omitempty"`
+	Without   index.Set              `json:"without,omitempty"`    // kinds of index not built
+	NoIndexes bool                   `json:"no_indexes,omitempty"` // older files: none were built
 	MinSeq    uint64                 `json:"min_seq"`
 	MaxSeq    uint64                 `json:"max_seq"`
 	Created   time.Time              `json:"created"`
@@ -103,8 +104,8 @@ type Options struct {
 	Key       string
 	Hour      string
 	TSField   string
-	BlockRows int // rows per block; default 8192
-	NoIndexes bool
+	BlockRows int       // rows per block; default 8192
+	Without   index.Set // kinds of index not to build
 }
 
 // Builder accumulates rows for one segment in memory. Blocks are encoded as
@@ -178,7 +179,7 @@ func (b *Builder) observe(name string, v Value, rowID int) {
 	st := b.fields[name]
 	if st == nil {
 		st = &fieldState{}
-		if !b.opts.NoIndexes {
+		if !b.opts.Without.Has(index.Bitmaps) {
 			st.dict = index.NewDictionary(DictCap)
 		}
 		b.fields[strings.Clone(name)] = st
@@ -190,10 +191,10 @@ func (b *Builder) observe(name string, v Value, rowID int) {
 	if v.Kind == KindString {
 		st.stats.Strings++
 	}
-	if b.opts.NoIndexes || v.Kind == KindNull {
+	if v.Kind == KindNull {
 		return
 	}
-	if v.IsNumeric() {
+	if v.IsNumeric() && !b.opts.Without.Has(index.Zones) {
 		st.zone.Observe(v.Num())
 	}
 	if st.dict != nil {
@@ -204,13 +205,13 @@ func (b *Builder) observe(name string, v Value, rowID int) {
 		// Too many values for bitmaps. Strings fall back to a bloom filter,
 		// which must also hold every value the dictionary had.
 		for _, k := range st.dict.Values {
-			if k[0] == 's' {
+			if k[0] == 's' && !b.opts.Without.Has(index.Blooms) {
 				st.hashes = append(st.hashes, index.Hash64(k[1:]))
 			}
 		}
 		st.dict = nil
 	}
-	if v.Kind == KindString {
+	if v.Kind == KindString && !b.opts.Without.Has(index.Blooms) {
 		st.hashes = append(st.hashes, index.Hash64(v.S))
 	}
 }
@@ -244,7 +245,7 @@ func (b *Builder) flushBlock() {
 				z.Observe(v.Num())
 			}
 		}
-		if z.Count > 0 && !b.opts.NoIndexes {
+		if z.Count > 0 && !b.opts.Without.Has(index.Zones) {
 			bm.Zones[name] = z
 		}
 		enc := EncodeColumn(vals)
@@ -269,7 +270,7 @@ func (b *Builder) meta() *Meta {
 	m := &Meta{
 		Version: version, Key: b.opts.Key, Hour: b.opts.Hour, Rows: b.rows,
 		Blocks: b.blocks, Zones: map[string]index.Zone{}, Dicts: map[string]DictMeta{},
-		Blooms: map[string][]byte{}, Fields: map[string]*FieldStats{}, TSField: b.opts.TSField, NoIndexes: b.opts.NoIndexes,
+		Blooms: map[string][]byte{}, Fields: map[string]*FieldStats{}, TSField: b.opts.TSField, Without: b.opts.Without,
 		MinSeq: b.minSeq, MaxSeq: b.maxSeq, Created: time.Now().UTC(), DataBytes: int64(b.buf.Len()), RawBytes: b.raw,
 	}
 	for name, f := range b.fields {
@@ -374,23 +375,35 @@ const headerLen = 6
 func (b *Builder) View() (*Reader, []Row) {
 	data := b.buf.Bytes()
 	blocks := append([]BlockMeta(nil), b.blocks...)
-	m := &Meta{Version: version, Key: b.opts.Key, Hour: b.opts.Hour, Rows: b.rows - len(b.cur), Blocks: blocks, TSField: b.opts.TSField, NoIndexes: b.opts.NoIndexes}
+	m := &Meta{Version: version, Key: b.opts.Key, Hour: b.opts.Hour, Rows: b.rows - len(b.cur), Blocks: blocks, TSField: b.opts.TSField, Without: b.opts.Without, DataBytes: int64(len(data))}
 	r := &Reader{meta: m, r: bytes.NewReader(data), base: 0}
 	return r, b.cur
 }
 
 // Reader reads columns of an open segment (file or memory).
 type Reader struct {
-	meta *Meta
-	r    io.ReaderAt
-	base int64 // offset of block data start (headerLen for files, 0 for memory)
-	f    *os.File
-	path string
-	size int64
+	meta   *Meta
+	fields map[string]*FieldInfo // nil for a memory view
+	r      io.ReaderAt
+	base   int64 // offset of block data start (headerLen for files, 0 for memory)
+	f      *os.File
+	path   string
+	size   int64
+}
 
-	mu    sync.Mutex // guards the caches below; queries share a Reader
-	dicts map[string]*Dict
-	bloom map[string]*index.Bloom
+// FieldInfo is everything the footer says about one field, in one place, so the
+// planner looks a field up once per segment. The dictionary and the bloom
+// filter are decoded on first use.
+type FieldInfo struct {
+	Stats FieldStats
+	Zone  index.Zone
+
+	dictOnce  sync.Once
+	dictMeta  DictMeta
+	dict      *Dict
+	bloomOnce sync.Once
+	bloomData []byte
+	bloom     *index.Bloom
 }
 
 // Dict is a decoded dictionary: Values[i] occurs in exactly the rows of
@@ -455,8 +468,23 @@ func Open(path string) (*Reader, error) {
 		f.Close()
 		return nil, fmt.Errorf("%w: %s footer json: %v", ErrBadSegment, path, err)
 	}
-	return &Reader{meta: &m, r: f, f: f, base: headerLen, path: path, size: size}, nil
+	if m.NoIndexes {
+		m.Without = index.All
+	}
+	r := &Reader{meta: &m, r: f, f: f, base: headerLen, path: path, size: size, fields: make(map[string]*FieldInfo, len(m.Fields))}
+	for name, st := range m.Fields {
+		r.fields[name] = &FieldInfo{Stats: *st, Zone: m.Zones[name], dictMeta: m.Dicts[name], bloomData: m.Blooms[name]}
+	}
+	return r, nil
 }
+
+// Field returns what the footer records about a field, or nil if no row has
+// it. For a memory view it is always nil; see HasFields.
+func (r *Reader) Field(name string) *FieldInfo { return r.fields[name] }
+
+// HasFields is false for a memory view, which records nothing about fields
+// over the whole segment.
+func (r *Reader) HasFields() bool { return r.fields != nil }
 
 // Meta returns the footer.
 func (r *Reader) Meta() *Meta { return r.meta }
@@ -475,51 +503,33 @@ func (r *Reader) Close() error {
 	return nil
 }
 
-// Dict returns the dictionary for a field, or nil.
-func (r *Reader) Dict(field string) *Dict {
-	dm, ok := r.meta.Dicts[field]
-	if !ok {
+// Dict returns the field's dictionary, or nil if it has none.
+func (f *FieldInfo) Dict() *Dict {
+	if f == nil || !f.Stats.HasDict {
 		return nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if d, ok := r.dicts[field]; ok {
-		return d
-	}
-	d := &Dict{}
-	for i, k := range dm.Values {
-		v, err := ValueFromKey(string(k))
-		if err != nil {
-			d = nil // unreadable: scan instead of trusting it
-			break
+	f.dictOnce.Do(func() {
+		d := &Dict{}
+		for i, k := range f.dictMeta.Values {
+			v, err := ValueFromKey(string(k))
+			if err != nil {
+				return // unreadable: scan instead of trusting it
+			}
+			d.Values = append(d.Values, v)
+			d.Bitmaps = append(d.Bitmaps, index.BitmapFromBytes(f.dictMeta.Bitmaps[i]))
 		}
-		d.Values = append(d.Values, v)
-		d.Bitmaps = append(d.Bitmaps, index.BitmapFromBytes(dm.Bitmaps[i]))
-	}
-	if r.dicts == nil {
-		r.dicts = map[string]*Dict{}
-	}
-	r.dicts[field] = d
-	return d
+		f.dict = d
+	})
+	return f.dict
 }
 
-// Bloom returns the bloom filter for a field, or nil.
-func (r *Reader) Bloom(field string) *index.Bloom {
-	bb, ok := r.meta.Blooms[field]
-	if !ok {
+// Bloom returns the field's bloom filter, or nil if it has none.
+func (f *FieldInfo) Bloom() *index.Bloom {
+	if f == nil || !f.Stats.HasBloom {
 		return nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if b, ok := r.bloom[field]; ok {
-		return b
-	}
-	if r.bloom == nil {
-		r.bloom = map[string]*index.Bloom{}
-	}
-	b := index.BloomFromBytes(bb)
-	r.bloom[field] = b
-	return b
+	f.bloomOnce.Do(func() { f.bloom = index.BloomFromBytes(f.bloomData) })
+	return f.bloom
 }
 
 func (r *Reader) readColumn(cm ColumnMeta) ([]byte, error) {

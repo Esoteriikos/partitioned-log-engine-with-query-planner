@@ -124,11 +124,11 @@ func TestSealAndOpen(t *testing.T) {
 	if r.Meta().Rows != n {
 		t.Fatal("reopened rows")
 	}
-	d := r.Dict("service")
+	d := r.Field("service").Dict()
 	if d == nil || len(d.Values) != 3 || d.Values[1].S != "web" || d.Bitmaps[1].Count() != 333 {
 		t.Fatalf("dict %+v", d)
 	}
-	bl := r.Bloom("request_id")
+	bl := r.Field("request_id").Bloom()
 	if bl == nil || !bl.MayContain("req-500") {
 		t.Fatal("bloom")
 	}
