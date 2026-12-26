@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -46,8 +47,8 @@ type Result struct {
 type target struct {
 	p       *partition
 	readers []*segment.Reader // sealed, then views of sealing/active builders
-	pending [][]segment.Row   // open-block rows per view reader (nil for sealed)
-	sizes   []int64
+	pending [][]segment.Row   // open-block rows per view
+	tail    []bool            // whether the reader is a view of an unsealed segment
 }
 
 // snapshot picks the partitions a query must look at, under the read lock,
@@ -85,7 +86,7 @@ func (e *Engine) snapshot(ex query.Expr) ([]target, int) {
 		for _, s := range p.sealed {
 			t.readers = append(t.readers, s.reader)
 			t.pending = append(t.pending, nil)
-			t.sizes = append(t.sizes, s.entry.Bytes)
+			t.tail = append(t.tail, false)
 		}
 		for _, b := range append(append([]*segment.Builder(nil), p.sealing...), p.active) {
 			if b == nil || b.Rows() == 0 {
@@ -94,7 +95,7 @@ func (e *Engine) snapshot(ex query.Expr) ([]target, int) {
 			r, rows := b.View()
 			t.readers = append(t.readers, r)
 			t.pending = append(t.pending, rows)
-			t.sizes = append(t.sizes, b.Bytes())
+			t.tail = append(t.tail, true)
 		}
 		out = append(out, t)
 	}
@@ -127,7 +128,7 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 				}
 			}
 			res.Stats.Segments++
-			if pl.Skip.Yes && t.pending[i] == nil {
+			if pl.Skip.Yes && !t.tail[i] {
 				res.Stats.SegmentsSkipped++
 				continue
 			}
@@ -152,6 +153,10 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 
 func (e *Engine) scanBlocks(ex query.Expr, r *segment.Reader, blocks []int, opts QueryOptions, res *Result) error {
 	m := r.Meta()
+	indexes := r
+	if opts.NoPushdown {
+		indexes = nil
+	}
 	for _, bi := range blocks {
 		b := m.Blocks[bi]
 		res.Stats.Blocks++
@@ -169,7 +174,7 @@ func (e *Engine) scanBlocks(ex query.Expr, r *segment.Reader, blocks []int, opts
 			cache[f] = vals
 			return vals, true, nil
 		}
-		matches, err := planner.Eval(ex, r, b.FirstRow, b.Rows, col)
+		matches, err := planner.Eval(ex, indexes, b.FirstRow, b.Rows, col)
 		if err != nil {
 			return err
 		}
@@ -277,12 +282,11 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 			segs++
 			name := "active"
 			if pl.Path != "" {
-				name = strings.TrimPrefix(strings.TrimPrefix(pl.Path, e.cfg.Dir), string([]rune{'\\'})[:1])
-				name = strings.TrimPrefix(name, "/")
+				name = filepath.Base(pl.Path)
 			}
-			if t.pending[i] != nil {
+			if t.tail[i] {
 				n := len(t.pending[i])
-				fmt.Fprintf(&sb, "  %-44s scan  %d encoded blocks + %d rows in memory, no indexes on the tail\n", name, len(r.Meta().Blocks), n)
+				fmt.Fprintf(&sb, "  %-15s scan  %d encoded blocks + %d rows in memory, indexes come at seal\n", name, len(r.Meta().Blocks), n)
 				est += pl.EstBytes
 				for _, row := range t.pending[i] {
 					est += int64(len(row.Raw))
@@ -294,7 +298,7 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 			}
 			if pl.Skip.Yes {
 				skipped++
-				fmt.Fprintf(&sb, "  %-44s skip  %s\n", name, pl.Skip.Reason)
+				fmt.Fprintf(&sb, "  %-15s skip  %s\n", name, pl.Skip.Reason)
 				continue
 			}
 			blocks += len(pl.Blocks)
@@ -305,7 +309,7 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 			if pl.BlockSkips > 0 {
 				why = " (" + pl.BlockWhy + ")"
 			}
-			fmt.Fprintf(&sb, "  %-44s scan  %d/%d blocks, %s of %s, rows <= %d%s\n", name, len(pl.Blocks), len(pl.Blocks)+pl.BlockSkips, fmtBytes(pl.EstBytes), fmtBytes(pl.TotalBytes), pl.EstRows, why)
+			fmt.Fprintf(&sb, "  %-15s scan  %d/%d blocks, %s of %s, rows <= %d%s\n", name, len(pl.Blocks), len(pl.Blocks)+pl.BlockSkips, fmtBytes(pl.EstBytes), fmtBytes(pl.TotalBytes), pl.EstRows, why)
 		}
 	}
 	pct := 0.0

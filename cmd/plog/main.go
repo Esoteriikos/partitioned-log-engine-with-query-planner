@@ -442,4 +442,3 @@ func cmdSeal(args []string, w io.Writer) error {
 	w.Write(body)
 	return nil
 }
-

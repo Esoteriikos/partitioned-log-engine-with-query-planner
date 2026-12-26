@@ -6,6 +6,7 @@ package planner
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,9 +31,19 @@ func (s scope) zone(field string) (index.Zone, bool) {
 	return z, ok
 }
 
+// hasZones is false where zone maps were never recorded, so a missing zone
+// means "unknown" and not "no numbers": segments built without indexes, and
+// the segment-wide zones of an unsealed segment.
+func (s scope) hasZones() bool {
+	return !s.meta.NoIndexes && (s.block >= 0 || s.meta.Fields != nil)
+}
+
 // present reports whether the field occurs anywhere in scope.
 func (s scope) present(field string) bool {
 	if s.block < 0 {
+		if s.meta.Fields == nil {
+			return true // a view of an unsealed segment: nothing recorded
+		}
 		st, ok := s.meta.Fields[field]
 		return ok && st.Rows > 0
 	}
@@ -85,90 +96,134 @@ func prune(e query.Expr, s scope) Skip {
 		// NOT x matches rows where x does not match, which includes rows
 		// lacking the field, so metadata cannot rule it out.
 		return Skip{}
+	default:
+		field, match, ok := leaf(e)
+		if !ok {
+			return Skip{}
+		}
+		return pruneLeaf(e, field, match, s)
+	}
+}
+
+// leaf returns the field a predicate reads and the test it applies.
+func leaf(e query.Expr) (field string, match func(segment.Value) bool, ok bool) {
+	switch n := e.(type) {
 	case *query.Cmp:
-		return pruneLeaf(n.Field, s, func(v segment.Value) bool { return cmpValue(v, n.Op, n.Value) }, func() []query.Literal {
-			if n.Op == query.OpEq {
-				return []query.Literal{n.Value}
-			}
-			return nil
-		}, n.Value, n.Op)
+		return n.Field, func(v segment.Value) bool { return cmpValue(v, n.Op, n.Value) }, true
 	case *query.In:
-		return pruneLeaf(n.Field, s, func(v segment.Value) bool {
+		return n.Field, func(v segment.Value) bool {
 			for _, l := range n.Values {
 				if cmpValue(v, query.OpEq, l) {
 					return true
 				}
 			}
 			return false
-		}, func() []query.Literal { return n.Values }, query.Literal{}, -1)
+		}, true
 	case *query.Contains:
-		return pruneLeaf(n.Field, s, func(v segment.Value) bool {
+		return n.Field, func(v segment.Value) bool {
 			return v.Kind == segment.KindString && strings.Contains(v.S, n.Needle)
-		}, nil, query.Literal{}, -1)
+		}, true
 	}
-	return Skip{}
+	return "", nil, false
 }
 
-// pruneLeaf applies the field-absent, dictionary, bloom and zone-map checks
-// for one predicate. match says whether a given stored value satisfies it;
-// eqLits lists literals the predicate tests equality against (for blooms);
-// lit and op describe a plain comparison for the zone map (op -1 if none).
-func pruneLeaf(field string, s scope, match func(segment.Value) bool, eqLits func() []query.Literal, lit query.Literal, op query.Op) Skip {
+// testsNull reports whether a predicate mentions null. Indexes do not record
+// null rows, so such a predicate must read the column.
+func testsNull(e query.Expr) bool {
+	switch n := e.(type) {
+	case *query.Cmp:
+		return n.Value.Kind == query.LitNull
+	case *query.In:
+		for _, l := range n.Values {
+			if l.Kind == query.LitNull {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stringEqualities returns the strings a predicate needs one of, or nil if it
+// can also match some other way. Bloom filters hold only string values.
+func stringEqualities(e query.Expr) []string {
+	switch n := e.(type) {
+	case *query.Cmp:
+		if n.Op == query.OpEq && n.Value.Kind == query.LitString {
+			return []string{n.Value.S}
+		}
+	case *query.In:
+		var out []string
+		for _, l := range n.Values {
+			if l.Kind != query.LitString {
+				return nil
+			}
+			out = append(out, l.S)
+		}
+		return out
+	}
+	return nil
+}
+
+// exact is the magnitude below which every int64 is exact as a float64. Zone
+// maps hold float64, so past it a strict comparison has to allow equality.
+const exact = 1 << 53
+
+// zoneMayMatch reports whether a value inside [z.Min, z.Max] can satisfy op.
+func zoneMayMatch(z index.Zone, op query.Op, v float64) bool {
+	loose := math.Abs(v) >= exact
+	switch op {
+	case query.OpEq:
+		return z.Overlaps(v, v)
+	case query.OpNe:
+		return loose || z.Min != v || z.Max != v
+	case query.OpLt:
+		return z.Min < v || loose && z.Min == v
+	case query.OpLe:
+		return z.Min <= v
+	case query.OpGt:
+		return z.Max > v || loose && z.Max == v
+	case query.OpGe:
+		return z.Max >= v
+	}
+	return true
+}
+
+// pruneLeaf tries, in order: the field is absent, the bitmaps show no
+// matching value, the bloom filter rules the strings out, the zone map rules
+// the number out.
+func pruneLeaf(e query.Expr, field string, match func(segment.Value) bool, s scope) Skip {
 	if !s.present(field) {
 		return Skip{Yes: true, Reason: fmt.Sprintf("field %s absent", field)}
 	}
+	if testsNull(e) {
+		return Skip{}
+	}
 	if d := s.r.Dict(field); d != nil {
 		lo, hi := s.rowRange()
-		for i, val := range d.Values {
-			if match(valueFromString(val)) && d.Bitmaps[i].AnyInRange(lo, hi) {
+		for i, v := range d.Values {
+			if match(v) && d.Bitmaps[i].AnyInRange(lo, hi) {
 				return Skip{}
 			}
 		}
 		return Skip{Yes: true, Reason: fmt.Sprintf("bitmap %s: no matching value", field)}
 	}
-	if s.block < 0 && eqLits != nil {
-		if b := s.r.Bloom(field); b != nil {
-			lits := eqLits()
-			if len(lits) > 0 {
-				any := false
-				for _, l := range lits {
-					if b.MayContain(l.Canonical()) {
-						any = true
-						break
-					}
-				}
-				if !any {
-					return Skip{Yes: true, Reason: fmt.Sprintf("bloom %s: value absent", field)}
-				}
+	if s.block < 0 {
+		if strs := stringEqualities(e); len(strs) > 0 {
+			if b := s.r.Bloom(field); b != nil && !slices.ContainsFunc(strs, b.MayContain) {
+				return Skip{Yes: true, Reason: fmt.Sprintf("bloom %s: value absent", field)}
 			}
 		}
 	}
-	if op >= 0 && lit.IsNumeric() {
-		z, ok := s.zone(field)
-		if !ok || z.Count == 0 {
-			// the field exists but never as a number: a numeric comparison
-			// cannot match
-			return Skip{Yes: true, Reason: fmt.Sprintf("zone %s: no numeric values", field)}
-		}
-		v := lit.Num()
-		var hit bool
-		switch op {
-		case query.OpEq:
-			hit = z.Overlaps(v, v)
-		case query.OpNe:
-			hit = !(z.Min == v && z.Max == v)
-		case query.OpLt:
-			hit = z.Min < v
-		case query.OpLe:
-			hit = z.Min <= v
-		case query.OpGt:
-			hit = z.Max > v
-		case query.OpGe:
-			hit = z.Max >= v
-		}
-		if !hit {
-			return Skip{Yes: true, Reason: fmt.Sprintf("zone %s: [%s, %s] fails %s %s", field, fnum(z.Min), fnum(z.Max), op, lit.Canonical())}
-		}
+	n, ok := e.(*query.Cmp)
+	if !ok || !n.Value.IsNumeric() || !s.hasZones() {
+		return Skip{}
+	}
+	z, _ := s.zone(field)
+	if z.Count == 0 {
+		return Skip{Yes: true, Reason: fmt.Sprintf("zone %s: no numeric values", field)}
+	}
+	if !zoneMayMatch(z, n.Op, n.Value.Num()) {
+		return Skip{Yes: true, Reason: fmt.Sprintf("zone %s: [%s, %s] fails %s %s", field, fnum(z.Min), fnum(z.Max), n.Op, n.Value.Canonical())}
 	}
 	return Skip{}
 }
@@ -178,41 +233,6 @@ func fnum(f float64) string {
 		return fmt.Sprintf("%d", int64(f))
 	}
 	return fmt.Sprintf("%g", f)
-}
-
-// valueFromString rebuilds a Value from a dictionary key. Dictionary keys
-// are canonical strings, so numbers come back as numbers.
-func valueFromString(s string) segment.Value {
-	l := literalFromString(s)
-	switch l.Kind {
-	case query.LitInt:
-		return segment.Value{Kind: segment.KindInt, I: l.I}
-	case query.LitFloat:
-		return segment.Value{Kind: segment.KindFloat, F: l.F}
-	case query.LitBool:
-		return segment.Value{Kind: segment.KindBool, B: l.B}
-	}
-	return segment.Value{Kind: segment.KindString, S: s}
-}
-
-func literalFromString(s string) query.Literal {
-	if s == "true" {
-		return query.Literal{Kind: query.LitBool, B: true}
-	}
-	if s == "false" {
-		return query.Literal{Kind: query.LitBool, B: false}
-	}
-	if len(s) > 0 && (s[0] == '-' || (s[0] >= '0' && s[0] <= '9')) {
-		var i int64
-		if _, err := fmt.Sscan(s, &i); err == nil && fmt.Sprint(i) == s {
-			return query.Literal{Kind: query.LitInt, I: i}
-		}
-		var f float64
-		if _, err := fmt.Sscan(s, &f); err == nil {
-			return query.Literal{Kind: query.LitFloat, F: f}
-		}
-	}
-	return query.Literal{Kind: query.LitString, S: s}
 }
 
 // cmpValue evaluates `v op lit` with SQL-like typing: numbers compare with
@@ -242,13 +262,6 @@ func cmpValue(v segment.Value, op query.Op, lit query.Literal) bool {
 		}
 		if op == query.OpNe {
 			return v.Kind != segment.KindNull && v.Kind != segment.KindMissing
-		}
-		return false
-	case v.Kind == segment.KindString && lit.IsNumeric():
-		// a number stored as a string: compare numerically if it parses
-		l := literalFromString(v.S)
-		if l.IsNumeric() {
-			return cmpOrdered(l.Num(), op, lit.Num())
 		}
 		return false
 	}
@@ -315,8 +328,13 @@ func Plan(e query.Expr, r *segment.Reader, fields []string, pushdown bool) Segme
 		}
 		p.Blocks = append(p.Blocks, i)
 		b := m.Blocks[i]
-		p.EstBytes += scanBytes(r, b, fields)
-		p.EstRows += estRows(e, r, m, i)
+		if pushdown {
+			p.EstBytes += scanBytes(r, b, fields)
+			p.EstRows += estRows(e, r, m, i)
+		} else {
+			p.EstBytes += scanBytes(nil, b, fields)
+			p.EstRows += b.Rows
+		}
 	}
 	return p
 }
@@ -336,7 +354,7 @@ func blockBytes(b segment.BlockMeta) int64 {
 func scanBytes(r *segment.Reader, b segment.BlockMeta, fields []string) int64 {
 	n := int64(b.Raw.CLen)
 	for _, f := range fields {
-		if r.Dict(f) != nil {
+		if r != nil && r.Dict(f) != nil {
 			continue
 		}
 		for _, c := range b.Columns {
@@ -377,26 +395,8 @@ func estRows(e query.Expr, r *segment.Reader, m *segment.Meta, bi int) int {
 // bitmaps of every dictionary value that satisfies it. nil if the field has
 // no dictionary.
 func dictBitmap(e query.Expr, r *segment.Reader) *index.Bitmap {
-	var field string
-	var match func(segment.Value) bool
-	switch n := e.(type) {
-	case *query.Cmp:
-		field = n.Field
-		match = func(v segment.Value) bool { return cmpValue(v, n.Op, n.Value) }
-	case *query.In:
-		field = n.Field
-		match = func(v segment.Value) bool {
-			for _, l := range n.Values {
-				if cmpValue(v, query.OpEq, l) {
-					return true
-				}
-			}
-			return false
-		}
-	case *query.Contains:
-		field = n.Field
-		match = func(v segment.Value) bool { return v.Kind == segment.KindString && strings.Contains(v.S, n.Needle) }
-	default:
+	field, match, ok := leaf(e)
+	if !ok || testsNull(e) {
 		return nil
 	}
 	d := r.Dict(field)
@@ -404,8 +404,8 @@ func dictBitmap(e query.Expr, r *segment.Reader) *index.Bitmap {
 		return nil
 	}
 	out := index.NewBitmap(r.Meta().Rows)
-	for i, val := range d.Values {
-		if match(valueFromString(val)) {
+	for i, v := range d.Values {
+		if match(v) {
 			out = out.Or(d.Bitmaps[i])
 		}
 	}
@@ -416,7 +416,9 @@ func dictBitmap(e query.Expr, r *segment.Reader) *index.Bitmap {
 type ColumnSource func(field string) ([]segment.Value, bool, error)
 
 // Eval returns, for each row of a block of n rows starting at row id first,
-// whether it matches e. r may be nil for in-memory rows with no indexes.
+// whether it matches e. r may be nil to use no indexes. An AND answers its
+// indexed children first and stops once no row is left, so columns that
+// cannot change the answer are never read.
 func Eval(e query.Expr, r *segment.Reader, first, n int, col ColumnSource) ([]bool, error) {
 	out := make([]bool, n)
 	switch node := e.(type) {
@@ -429,13 +431,18 @@ func Eval(e query.Expr, r *segment.Reader, first, n int, col ColumnSource) ([]bo
 		for i := range out {
 			out[i] = true
 		}
-		for _, c := range node.Children {
+		for _, c := range indexedFirst(node.Children, r) {
 			sub, err := Eval(c, r, first, n, col)
 			if err != nil {
 				return nil, err
 			}
+			left := false
 			for i := range out {
 				out[i] = out[i] && sub[i]
+				left = left || out[i]
+			}
+			if !left {
+				break
 			}
 		}
 		return out, nil
@@ -469,28 +476,8 @@ func Eval(e query.Expr, r *segment.Reader, first, n int, col ColumnSource) ([]bo
 			return out, nil
 		}
 	}
-	var field string
-	var match func(segment.Value) bool
-	switch node := e.(type) {
-	case *query.Cmp:
-		field = node.Field
-		match = func(v segment.Value) bool { return cmpValue(v, node.Op, node.Value) }
-	case *query.In:
-		field = node.Field
-		match = func(v segment.Value) bool {
-			for _, l := range node.Values {
-				if cmpValue(v, query.OpEq, l) {
-					return true
-				}
-			}
-			return false
-		}
-	case *query.Contains:
-		field = node.Field
-		match = func(v segment.Value) bool {
-			return v.Kind == segment.KindString && strings.Contains(v.S, node.Needle)
-		}
-	default:
+	field, match, isLeaf := leaf(e)
+	if !isLeaf {
 		return nil, fmt.Errorf("planner: unknown node %T", e)
 	}
 	vals, ok, err := col(field)
@@ -506,6 +493,23 @@ func Eval(e query.Expr, r *segment.Reader, first, n int, col ColumnSource) ([]bo
 		}
 	}
 	return out, nil
+}
+
+// indexedFirst orders the children of an AND so the ones bitmaps can answer
+// come before the ones that read a column.
+func indexedFirst(children []query.Expr, r *segment.Reader) []query.Expr {
+	if r == nil {
+		return children
+	}
+	var indexed, rest []query.Expr
+	for _, c := range children {
+		if field, _, ok := leaf(c); ok && !testsNull(c) && r.Dict(field) != nil {
+			indexed = append(indexed, c)
+		} else {
+			rest = append(rest, c)
+		}
+	}
+	return append(indexed, rest...)
 }
 
 // TimeRange extracts the [lo, hi] millisecond bounds that top-level AND
@@ -549,24 +553,36 @@ func KeyValues(e query.Expr, keyField string) []string {
 	} else {
 		conj = []query.Expr{e}
 	}
-	var out []string
 	for _, c := range conj {
+		var lits []query.Literal
 		switch n := c.(type) {
 		case *query.Cmp:
 			if n.Field == keyField && n.Op == query.OpEq {
-				out = append(out, n.Value.Canonical())
+				lits = []query.Literal{n.Value}
 			}
 		case *query.In:
 			if n.Field == keyField {
-				for _, l := range n.Values {
-					out = append(out, l.Canonical())
-				}
+				lits = n.Values
 			}
 		}
+		// Only strings map to one partition name; a number may have been
+		// written several ways.
+		var out []string
+		for _, l := range lits {
+			if l.Kind != query.LitString {
+				out = nil
+				break
+			}
+			key := l.S
+			if key == "" {
+				key = segment.NoKey
+			}
+			out = append(out, key)
+		}
+		if out != nil {
+			sort.Strings(out)
+			return out
+		}
 	}
-	if out == nil {
-		return nil
-	}
-	sort.Strings(out)
-	return out
+	return nil
 }

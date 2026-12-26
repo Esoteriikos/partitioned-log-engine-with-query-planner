@@ -43,14 +43,14 @@ func TestBitmapRanges(t *testing.T) {
 func TestDictionaryCap(t *testing.T) {
 	d := NewDictionary(3)
 	for i := 0; i < 3; i++ {
-		if !d.Add(fmt.Sprint("v", i), i) {
+		if !d.Add([]byte(fmt.Sprint("v", i)), i) {
 			t.Fatal("rejected under cap")
 		}
 	}
-	if d.Add("v0", 3) != true {
+	if d.Add([]byte("v0"), 3) != true {
 		t.Fatal("existing value should still be accepted")
 	}
-	if d.Add("new", 4) {
+	if d.Add([]byte("new"), 4) {
 		t.Fatal("exceeded cap should be rejected")
 	}
 	if d.Lookup("v0").Count() != 2 || d.Lookup("missing") != nil {
