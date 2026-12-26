@@ -65,7 +65,7 @@ The server listens on this machine only, unless told otherwise. Put a proxy with
 
 ## Results
 
-Skipping makes queries for exact values **21 to 284 times faster** than reading everything with the same engine, and ingest is **2.9 to 3.5 times faster than SQLite** with four indexes, in 6 to 20 times less disk space.
+Skipping makes lookups of one path or one request id, and of the server errors of one section or service, **21 to 284 times faster** than reading everything with the same engine. Ingest of a web server log and an application log is **2.9 to 3.5 times faster than SQLite** with four indexes, in 6 to 20 times less disk space.
 
 Six of the twelve queries measured, p95 of 20 runs in milliseconds:
 
@@ -78,7 +78,7 @@ Six of the twelve queries measured, p95 of 20 runs in milliseconds:
 | Errors of one service in one hour, generated log | 1,000,000 | 912 | **2.3** | 71.8 | 473 |
 | One request id, generated log | 1,000,000 | 1 | **3.7** | 77.8 | 472 |
 
-Four of the queries are also faster than SQLite with an index suited to them and its whole database in cache:
+Two kinds of query are also faster than in SQLite with an index suited to them and its whole database in cache: those that return a large part of the log, and those for one path or service within an hour or a day.
 
 | Query | Lines found | This engine | SQLite |
 |---|--:|--:|--:|
