@@ -12,7 +12,8 @@
 // Recovery reads each file until the first record whose length or checksum
 // is wrong and truncates the file there. A torn tail record was never
 // acknowledged, so dropping it loses nothing the caller was promised. The cut
-// bytes are kept next to the log in a .cut file. A bad record in any file but
+// bytes are kept next to the log in a .cut file. What is left is fsynced
+// before anyone reads it, so nothing recovered can disappear later. A bad record in any file but
 // the newest is not a torn write, and Open refuses to continue.
 //
 // A failed write or fsync is final: every later call returns the same error,
@@ -239,6 +240,12 @@ func (w *WAL) recover() error {
 			if err != nil {
 				return err
 			}
+			// Records can be here without ever having been synced, if only
+			// the process died. They count as durable from now on.
+			if err := f.Sync(); err != nil {
+				f.Close()
+				return err
+			}
 			w.f = f
 			w.size = goodEnd
 			w.fileFirst = fi.first
@@ -247,7 +254,7 @@ func (w *WAL) recover() error {
 	}
 	w.written = w.nextSeq - 1
 	w.synced = w.written
-	return nil
+	return w.fs.SyncDir(w.opts.Dir)
 }
 
 // saveCut copies everything after off to path.cut before it is truncated.

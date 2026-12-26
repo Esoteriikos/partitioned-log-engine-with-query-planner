@@ -160,6 +160,10 @@ func (e *Engine) recover() error {
 	if err := e.loadManifest(); err != nil {
 		return err
 	}
+	// Both files may have been renamed into place just before a crash.
+	if err := e.cfg.FS.SyncDir(e.cfg.Dir); err != nil {
+		return err
+	}
 	next := e.manifest.SealedThrough + 1
 	for _, s := range e.manifest.Segments {
 		next = max(next, s.MaxSeq+1)
