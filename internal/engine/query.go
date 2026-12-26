@@ -44,6 +44,7 @@ type Result struct {
 	Stats   ScanStats     `json:"stats"`
 	Elapsed time.Duration `json:"elapsed_ns"`
 	Plan    string        `json:"plan,omitempty"`
+	Work    planner.Work  `json:"-"`
 }
 
 // target is one partition a query must look at.
@@ -112,7 +113,7 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 	}
 	f := planner.Compile(ex)
 	targets, pruned := e.snapshot(ex, !opts.NoPushdown && !opts.NoPruning)
-	res := &Result{}
+	res := &Result{Work: planner.Work{Queries: 1}}
 	res.Stats.PartitionsPruned = pruned
 	res.Stats.Partitions = len(targets)
 	popts := planner.Options{FullScan: opts.NoPushdown}
@@ -149,6 +150,9 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 			}
 		}
 	}
+	res.Work.Segments = float64(res.Stats.Segments)
+	res.Work.Blocks = float64(res.Stats.Blocks)
+	res.Work.Rows = float64(len(res.Lines))
 	res.Elapsed = time.Since(start)
 	return res, nil
 }
@@ -159,6 +163,7 @@ func scanBlocks(r *segment.Reader, pl *planner.SegmentPlan, opts QueryOptions, r
 		b := m.Blocks[bi]
 		res.Stats.Blocks++
 		res.Stats.RowsEvaluated += b.Rows
+		res.Work.BlockRows += float64(b.Rows)
 		cache := map[string][]segment.Value{}
 		col := func(f string) ([]segment.Value, bool, error) {
 			if v, ok := cache[f]; ok {
@@ -169,6 +174,8 @@ func scanBlocks(r *segment.Reader, pl *planner.SegmentPlan, opts QueryOptions, r
 				return nil, ok, err
 			}
 			res.Stats.BytesRead += int64(n)
+			res.Work.Values += float64(len(vals))
+			res.Work.ColBytes += float64(m.Blocks[bi].Size(f))
 			cache[f] = vals
 			return vals, true, nil
 		}
@@ -192,6 +199,7 @@ func scanBlocks(r *segment.Reader, pl *planner.SegmentPlan, opts QueryOptions, r
 				return err
 			}
 			res.Stats.BytesRead += int64(n)
+			res.Work.RawBytes += float64(b.Raw.RLen)
 			for i, ok := range matches {
 				if ok {
 					res.Lines = append(res.Lines, append([]byte(nil), lines[i]...))
@@ -316,7 +324,7 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 }
 
 // Estimate returns the work q is expected to take, without doing it.
-func (e *Engine) Estimate(q string, opts QueryOptions) (est planner.Estimate, err error) {
+func (e *Engine) Estimate(q string, opts QueryOptions) (est planner.Work, err error) {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
@@ -324,6 +332,7 @@ func (e *Engine) Estimate(q string, opts QueryOptions) (est planner.Estimate, er
 	if err != nil {
 		return est, err
 	}
+	est.Queries = 1
 	f := planner.Compile(ex)
 	targets, _ := e.snapshot(ex, !opts.NoPushdown && !opts.NoPruning)
 	for _, t := range targets {

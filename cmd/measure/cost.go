@@ -18,17 +18,19 @@ import (
 )
 
 type costQuery struct {
-	Data      string           `json:"dataset"`
-	Kind      string           `json:"kind"`
-	Fit       bool             `json:"used_to_fit"`
-	Plog      string           `json:"plog"`
-	Estimate  planner.Estimate `json:"estimate"`
-	EstBytes  int64            `json:"estimated_bytes"`
-	Bytes     int64            `json:"bytes_read"`
-	Rows      int              `json:"rows"`
-	MS        float64          `json:"median_ms"`
-	Predicted float64          `json:"predicted_ms"`
-	FromBytes float64          `json:"predicted_from_bytes_ms"`
+	Data      string       `json:"dataset"`
+	Kind      string       `json:"kind"`
+	Fit       bool         `json:"used_to_fit"`
+	Plog      string       `json:"plog"`
+	Work      planner.Work `json:"work_done"`
+	Estimate  planner.Work `json:"work_estimated"`
+	EstBytes  int64        `json:"estimated_bytes"`
+	Bytes     int64        `json:"bytes_read"`
+	Rows      int          `json:"rows"`
+	MS        float64      `json:"median_ms"`
+	Model     float64      `json:"ms_from_work_done"`
+	Predicted float64      `json:"predicted_ms"`
+	FromBytes float64      `json:"predicted_from_bytes_ms"`
 }
 
 // fields that make the questions of the cost study
@@ -93,7 +95,7 @@ func studyCost(lines, rounds int, out string) error {
 				return fmt.Errorf("%s: %w", q.Plog, err)
 			}
 			if round < 0 {
-				q.Rows, q.Bytes, q.EstBytes = res.Count, res.Stats.BytesRead, res.Stats.EstimatedBytes
+				q.Rows, q.Bytes, q.EstBytes, q.Work = res.Count, res.Stats.BytesRead, res.Stats.EstimatedBytes, res.Work
 				if q.Estimate, err = engines[q.Data].Estimate(q.Plog, engine.QueryOptions{}); err != nil {
 					return err
 				}
@@ -106,7 +108,8 @@ func studyCost(lines, rounds int, out string) error {
 		slices.Sort(times[i])
 		q.MS = times[i][len(times[i])/2]
 	}
-	work := func(q *costQuery) []float64 { f := q.Estimate.Features(); return f[:] }
+	done := func(q *costQuery) []float64 { p := q.Work.Parts(); return p[:] }
+	work := func(q *costQuery) []float64 { p := q.Estimate.Parts(); return p[:] }
 	bytesOnly := func(q *costQuery) []float64 { return []float64{1, float64(q.EstBytes)} }
 	pick := func(keep func(*costQuery) bool) (qs []*costQuery) {
 		for _, q := range all {
@@ -118,13 +121,14 @@ func studyCost(lines, rounds int, out string) error {
 	}
 	fitted := pick(func(q *costQuery) bool { return q.Fit })
 	held := pick(func(q *costQuery) bool { return !q.Fit })
-	w, wb := fit(fitted, work), fit(fitted, bytesOnly)
+	w, wb := fit(fitted, done), fit(fitted, bytesOnly)
 	for _, q := range all {
-		q.Predicted, q.FromBytes = dot(w, work(q)), dot(wb, bytesOnly(q))
+		q.Model, q.Predicted, q.FromBytes = dot(w, done(q)), dot(w, work(q)), dot(wb, bytesOnly(q))
 	}
 	report := map[string]any{
 		"questions_left_out_of_the_fit": map[string]any{
-			"work":           errorOf(held, func(q *costQuery) float64 { return q.Predicted }),
+			"work done":      errorOf(held, func(q *costQuery) float64 { return q.Model }),
+			"work estimated": errorOf(held, func(q *costQuery) float64 { return q.Predicted }),
 			"bytes to read":  errorOf(held, func(q *costQuery) float64 { return q.FromBytes }),
 			"questions":      len(held),
 			"order_by_work":  concordance(held, func(q *costQuery) float64 { return q.Predicted }),
@@ -133,23 +137,24 @@ func studyCost(lines, rounds int, out string) error {
 	}
 	for _, name := range []string{"access", "generated"} {
 		a, b := pick(func(q *costQuery) bool { return q.Data != name }), pick(func(q *costQuery) bool { return q.Data == name })
-		x := fit(a, work)
+		x := fit(a, done)
 		report["fitted_on_the_other_data_set_then_"+name] = errorOf(b, func(q *costQuery) float64 { return dot(x, work(q)) })
 	}
-	var ns [6]float64
+	var ns [planner.Units]float64
 	for i := range ns {
 		ns[i] = w[i] * 1e6
 	}
 	js, _ := json.MarshalIndent(report, "", " ")
 	fmt.Printf("%s\nweights in ns %v\n", js, ns)
 	for _, q := range held {
-		fmt.Printf("%-10s %-26s %9.3f ms, predicted %9.3f, from bytes %9.3f, rows %d of about %.0f  %s\n", q.Data, q.Kind, q.MS, q.Predicted, q.FromBytes, q.Rows, q.Estimate.Rows, q.Plog)
+		fmt.Printf("%-10s %-26s %9.3f ms, from work done %9.3f, predicted %9.3f, from bytes %9.3f, rows %d of about %.0f  %s\n", q.Data, q.Kind, q.MS, q.Model, q.Predicted, q.FromBytes, q.Rows, q.Estimate.Rows, q.Plog)
 	}
 	return writeJSON(out, map[string]any{
 		"commit": commit(), "when": time.Now().UTC(), "machine": machine(), "lines_at_most": lines, "rounds": rounds,
-		"weights_ns": ns, "weight_names": []string{"segments", "blocks", "values", "column_bytes", "line_bytes", "rows"},
+		"weights_ns": ns, "weight_names": []string{"query", "segment", "block", "row in a block", "value", "column byte", "line byte", "line returned"},
 		"error": report, "queries": all,
 		"notes": []string{
+			"The weights are fitted to the work queries did. Predictions use the work the planner expects from footers alone.",
 			"Each time is the median of the rounds. A query returns every matching line.",
 			"An error is the factor by which a prediction is off, either way: 1 is exact.",
 			"order is the share of pairs of questions whose predicted times are in the same order as their real times.",
@@ -239,42 +244,47 @@ func dot(w, x []float64) (s float64) {
 	return s
 }
 
-// fit finds weights of zero or more that keep the squared relative error of
-// the predicted times small.
-func fit(qs []*costQuery, features func(*costQuery) []float64) []float64 {
-	var rows [][]float64
+// fit finds weights of zero or more that keep small the factor by which
+// predicted times are off, being off by half counting as much as by double.
+func fit(qs []*costQuery, parts func(*costQuery) []float64) []float64 {
+	var x [][]float64
 	for _, q := range qs {
-		x := slices.Clone(features(q))
-		for i := range x {
-			x[i] /= q.MS
-		}
-		rows = append(rows, x)
+		x = append(x, parts(q))
 	}
-	n := len(rows[0])
-	w, scale := make([]float64, n), make([]float64, n)
+	n := len(x[0])
+	loss := func(w []float64) (s float64) {
+		for i, q := range qs {
+			d := math.Log(max(dot(w, x[i]), 1e-9) / q.MS)
+			s += d * d
+		}
+		return s
+	}
+	// Start by giving each part an equal share of the time, then change one
+	// weight at a time by ever smaller steps.
+	w := make([]float64, n)
 	for j := range n {
-		for _, x := range rows {
-			scale[j] += x[j] * x[j]
+		units, ms := 0.0, 0.0
+		for i, q := range qs {
+			units, ms = units+x[i][j], ms+q.MS
+		}
+		if units > 0 {
+			w[j] = ms / units / float64(n)
 		}
 	}
-	left := make([]float64, len(rows)) // what is still to be explained of each time, as a share of it
-	for i := range left {
-		left[i] = 1
-	}
-	for range 20000 {
-		for j := range n {
-			if scale[j] == 0 {
-				continue
+	best := loss(w)
+	for step := 4.0; step > 1.0005; step = 1 + (step-1)*0.8 {
+		for moved := true; moved; {
+			moved = false
+			for j := range n {
+				old, kept := w[j], w[j]
+				for _, next := range []float64{old * step, old / step} {
+					w[j] = next
+					if l := loss(w); l < best-1e-9 {
+						best, kept, moved = l, next, true
+					}
+				}
+				w[j] = kept
 			}
-			g := 0.0
-			for i, x := range rows {
-				g += x[j] * left[i]
-			}
-			next := max(0, w[j]+g/scale[j])
-			for i, x := range rows {
-				left[i] -= (next - w[j]) * x[j]
-			}
-			w[j] = next
 		}
 	}
 	return w

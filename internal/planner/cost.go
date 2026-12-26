@@ -8,41 +8,48 @@ import (
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
 )
 
-// Estimate is the work a query is expected to take, worked out from footers
-// alone. Unlike EstBytes and EstRows in a SegmentPlan, which are bounds, these
-// are best guesses.
-type Estimate struct {
-	Segments float64 `json:"segments"`     // footers tested
-	Blocks   float64 `json:"blocks"`       // blocks opened
-	Values   float64 `json:"values"`       // column values decoded and compared
-	ColBytes float64 `json:"column_bytes"` // columns, after decompression
-	RawBytes float64 `json:"line_bytes"`   // original lines, after decompression
-	Rows     float64 `json:"rows"`         // lines returned
+// Work is what a query does, in units that each take about the same time
+// wherever they occur. The planner estimates it from footers alone, and the
+// engine counts it while it runs.
+type Work struct {
+	Queries   float64 `json:"queries"`      // 1, for what every query costs
+	Segments  float64 `json:"segments"`     // footers tested
+	Blocks    float64 `json:"blocks"`       // blocks opened
+	BlockRows float64 `json:"block_rows"`   // rows in them
+	Values    float64 `json:"values"`       // column values decoded and compared
+	ColBytes  float64 `json:"column_bytes"` // columns, after decompression
+	RawBytes  float64 `json:"line_bytes"`   // original lines, after decompression
+	Rows      float64 `json:"rows"`         // lines returned
 }
 
-// Add adds the work of o to e.
-func (e *Estimate) Add(o Estimate) {
-	e.Segments += o.Segments
-	e.Blocks += o.Blocks
-	e.Values += o.Values
-	e.ColBytes += o.ColBytes
-	e.RawBytes += o.RawBytes
-	e.Rows += o.Rows
+// Units is the number of parts of a Work.
+const Units = 8
+
+// Parts lists the parts of w in the order Weights lists their cost.
+func (w Work) Parts() [Units]float64 {
+	return [Units]float64{w.Queries, w.Segments, w.Blocks, w.BlockRows, w.Values, w.ColBytes, w.RawBytes, w.Rows}
 }
 
-// Features lists the parts of e in the order Weights lists their cost.
-func (e Estimate) Features() [6]float64 {
-	return [6]float64{e.Segments, e.Blocks, e.Values, e.ColBytes, e.RawBytes, e.Rows}
+// Add adds o to w.
+func (w *Work) Add(o Work) {
+	w.Queries += o.Queries
+	w.Segments += o.Segments
+	w.Blocks += o.Blocks
+	w.BlockRows += o.BlockRows
+	w.Values += o.Values
+	w.ColBytes += o.ColBytes
+	w.RawBytes += o.RawBytes
+	w.Rows += o.Rows
 }
 
-// Weights is what one unit of each part of an Estimate costs, in nanoseconds.
-type Weights [6]float64
+// Weights is what one unit of each part of a Work costs, in nanoseconds.
+type Weights [Units]float64
 
-// Time turns an estimate into a duration.
-func (w Weights) Time(e Estimate) time.Duration {
+// Time turns work into a duration.
+func (c Weights) Time(w Work) time.Duration {
 	ns := 0.0
-	for i, x := range e.Features() {
-		ns += w[i] * x
+	for i, x := range w.Parts() {
+		ns += c[i] * x
 	}
 	return time.Duration(ns)
 }
@@ -55,8 +62,8 @@ const (
 )
 
 // estimate is the work of scanning one block.
-func (b *binding) estimate(root *node, bm *segment.BlockMeta) Estimate {
-	est := Estimate{Blocks: 1}
+func (b *binding) estimate(root *node, bm *segment.BlockMeta) Work {
+	est := Work{Blocks: 1, BlockRows: float64(bm.Rows)}
 	read := map[string]float64{} // the chance that each column is read
 	share := b.visit(root, bm, 1, read)
 	for _, c := range bm.Columns {

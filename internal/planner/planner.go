@@ -44,6 +44,7 @@ type node struct {
 	null   bool     // mentions null, which no index records
 	hashes []uint64 // the strings it needs one of, for bloom filters; nil if it can match otherwise
 	isNum  bool     // compares with a number
+	isStr  bool     // only a string can match
 	op     query.Op // of any comparison
 	like   bool     // a CONTAINS
 	num    float64
@@ -89,6 +90,10 @@ func (f *Filter) compile(e query.Expr) *node {
 		}
 	}
 	_, n.like = e.(*query.Contains)
+	n.isStr = n.like || len(n.hashes) > 0
+	if c, ok := e.(*query.Cmp); ok && c.Value.Kind == query.LitString {
+		n.isStr = true
+	}
 	return n
 }
 
@@ -194,6 +199,12 @@ func (b *binding) leafSkipsSegment(n *node, why *[]string) bool {
 		}
 		if why != nil {
 			*why = append(*why, fmt.Sprintf("bitmap %s: no matching value", n.field))
+		}
+		return true
+	}
+	if n.isStr && f.Stats.Strings == 0 {
+		if why != nil {
+			*why = append(*why, fmt.Sprintf("field %s: no strings", n.field))
 		}
 		return true
 	}
@@ -405,14 +416,14 @@ func cmpOrdered[T int64 | float64 | string](a T, op query.Op, b T) bool {
 // SegmentPlan is the planner's decision for one segment.
 type SegmentPlan struct {
 	Skip       bool
-	Reason     string   // why, if Explain was asked for
-	Blocks     []int    // blocks to scan (nil if Skip)
-	BlockSkips int      // blocks skipped by block-level checks
-	BlockWhy   string   // a sample reason for block skips, if Explain was asked for
-	TotalBytes int64    // compressed bytes of all blocks
-	EstBytes   int64    // compressed bytes the scan will read (columns + raw)
-	EstRows    int      // upper bound on matching rows
-	Est        Estimate // the work expected, if Explain was asked for
+	Reason     string // why, if Explain was asked for
+	Blocks     []int  // blocks to scan (nil if Skip)
+	BlockSkips int    // blocks skipped by block-level checks
+	BlockWhy   string // a sample reason for block skips, if Explain was asked for
+	TotalBytes int64  // compressed bytes of all blocks
+	EstBytes   int64  // compressed bytes the scan will read (columns + raw)
+	EstRows    int    // upper bound on matching rows
+	Est        Work   // the work expected, if Explain was asked for
 
 	b *binding
 }

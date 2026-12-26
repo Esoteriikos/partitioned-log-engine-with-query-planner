@@ -49,6 +49,16 @@ type BlockMeta struct {
 	Zones    map[string]index.Zone `json:"zones"` // numeric fields including the timestamp
 }
 
+// Size is the size of a field's column in the block after decompression.
+func (b *BlockMeta) Size(field string) uint32 {
+	for i := range b.Columns {
+		if b.Columns[i].Name == field {
+			return b.Columns[i].RLen
+		}
+	}
+	return 0
+}
+
 // DictMeta is a serialised dictionary.
 type DictMeta struct {
 	Values  [][]byte `json:"values"` // bytes, because a log value need not be valid UTF-8
