@@ -195,7 +195,7 @@ Hardware: 4 threads of an AMD EPYC 9V74 80-Core Processor, commit 331e742, from 
 
 - With `--fsync always`, the default, and `--fsync interval`, a line is on disk before it is acknowledged. With `never` the operating system decides, and a power cut can lose the latest acknowledged lines, about 36 for each cut in the test above.
 - The server listens on this machine only, unless told otherwise, and does not check who is asking. Put a proxy with authentication in front of it before opening it to a network.
-- A replica takes no writes and does not take over from the primary by itself.
+- Send writes to the primary. A replica answers queries and refuses writes with status 403.
 - If the newest log file ends in a bad record, the server cuts it there, says so when it starts, and keeps the bytes in a `.cut` file beside the log.
 
 ## Rejected

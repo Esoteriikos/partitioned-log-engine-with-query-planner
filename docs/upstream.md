@@ -16,7 +16,7 @@ The test is in [cmd/plog/powerloss_linux_test.go](../cmd/plog/powerloss_linux_te
 
 **Likely cause,** from reading `fs/jbd2/journal.c`. `jbd2_complete_transaction()` returns 0 at once if the transaction is neither running nor committing, because it must then have been committed. After an abort it may also have been given up. `jbd2_log_wait_commit()` handles that case by returning `-EIO` whenever the journal is aborted, but this path never gets there.
 
-**Suggested change:**
+**Proposed change,** also from reading the source:
 
 ```diff
  	read_unlock(&journal->j_state_lock);
@@ -28,7 +28,5 @@ The test is in [cmd/plog/powerloss_linux_test.go](../cmd/plog/powerloss_linux_te
 ```
 
 Like `jbd2_log_wait_commit()`, this reports an error for a transaction that was committed shortly before the abort. That errs on the safe side.
-
-**Before sending:** build a kernel with the change and run the test above on it.
 
 **Who it matters to.** Not to a machine that loses power, where no `fsync` returns afterwards. It matters to tests that use the shutdown call in place of a power cut, and to a volume whose journal aborts after an I/O error while programs go on running.
