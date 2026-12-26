@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
 )
@@ -64,16 +65,11 @@ func (l *lexer) next() (token, error) {
 		var sb strings.Builder
 		for l.pos < len(l.s) && l.s[l.pos] != quote {
 			if l.s[l.pos] == '\\' && l.pos+1 < len(l.s) {
-				l.pos++
-				switch l.s[l.pos] {
-				case 'n':
-					sb.WriteByte('\n')
-				case 't':
-					sb.WriteByte('\t')
-				default:
-					sb.WriteByte(l.s[l.pos])
+				n, err := unescape(&sb, l.s[l.pos:])
+				if err != nil {
+					return token{}, fmt.Errorf("%w at %d", err, l.pos)
 				}
-				l.pos++
+				l.pos += n
 				continue
 			}
 			sb.WriteByte(l.s[l.pos])
@@ -344,4 +340,45 @@ func (p *parser) parseLiteral(field string) (Literal, error) {
 		return Literal{}, fmt.Errorf("unexpected word %q at %d (strings need quotes)", t.text, t.pos)
 	}
 	return Literal{}, fmt.Errorf("expected a value at %d", t.pos)
+}
+
+// unescape writes what the escape at the start of s stands for and returns
+// its length. It knows the escapes of JSON and of Go, so a string quoted by
+// either means the same here. Any other character stands for itself.
+func unescape(sb *strings.Builder, s string) (int, error) {
+	if !strings.ContainsRune("abfnrtvxuU01234567", rune(s[1])) {
+		sb.WriteByte(s[1])
+		return 2, nil
+	}
+	if s[1] == 'u' { // JSON writes characters past U+FFFF as two of these
+		hi, err1 := hex4(s, 0)
+		lo, err2 := hex4(s, 6)
+		if r := utf16.DecodeRune(hi, lo); err1 == nil && err2 == nil && r != unicode.ReplacementChar {
+			sb.WriteRune(r)
+			return 12, nil
+		}
+		if err1 == nil && utf16.IsSurrogate(hi) { // half a pair, which JSON readers replace
+			sb.WriteRune(unicode.ReplacementChar)
+			return 6, nil
+		}
+	}
+	r, multibyte, tail, err := strconv.UnquoteChar(s, '"')
+	if err != nil {
+		return 0, fmt.Errorf("bad escape %q", s[:min(len(s), 6)])
+	}
+	if multibyte {
+		sb.WriteRune(r)
+	} else {
+		sb.WriteByte(byte(r))
+	}
+	return len(s) - len(tail), nil
+}
+
+// hex4 reads a \uXXXX escape at s[at:].
+func hex4(s string, at int) (rune, error) {
+	if len(s) < at+6 || s[at] != '\\' || s[at+1] != 'u' {
+		return 0, strconv.ErrSyntax
+	}
+	n, err := strconv.ParseUint(s[at+2:at+6], 16, 32)
+	return rune(n), err
 }

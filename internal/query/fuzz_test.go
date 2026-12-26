@@ -1,6 +1,8 @@
 package query
 
 import (
+	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -28,4 +30,24 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("%q prints as %q and then as %q", q, e, again)
 		}
 	})
+}
+
+// TestEscapes checks that a string quoted by JSON or by Go keeps its value.
+func TestEscapes(t *testing.T) {
+	for _, want := range []string{"a&b", "<x>", "tab\tnew\nline", "\x00", "é", "日本", "😀", `back\slash "quoted"`, "\u2028"} {
+		js, _ := json.Marshal(want)
+		for _, q := range []string{string(js), strconv.Quote(want), strconv.QuoteToASCII(want)} {
+			e, err := Parse("a = "+q, Options{})
+			if err != nil {
+				t.Errorf("%s: %v", q, err)
+			} else if got := e.(*Cmp).Value.S; got != want {
+				t.Errorf("%s means %q here, not %q", q, got, want)
+			}
+		}
+	}
+	for _, q := range []string{`"\x4"`, `"\u12"`, `"\uzzzz"`} {
+		if e, err := Parse("a = "+q, Options{}); err == nil {
+			t.Errorf("%s was accepted as %s", q, e)
+		}
+	}
 }
