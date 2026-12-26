@@ -6,6 +6,16 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 
 **Resume names:** Mini LogScale Engine, Query Planner Bench
 
+## Status
+
+Level 2 of 4, reached 2026-12-26. Level 1 was reached the same day.
+
+What the level 2 numbers say: skipping is worth 19 to 125 times on
+queries for exact values, 1.4 to 3 times on numeric ranges, and almost nothing
+on text searches and broad queries. SQLite still finds single rows faster, and
+grep wins when nearly every line matches. The clearest next gain is a cheaper
+check per segment, since a query for one value visits every footer.
+
 ## The question
 
 How fast can structured logs (one JSON object per line) be ingested and
@@ -23,14 +33,14 @@ data and the same queries, on the same machine:
 1. **grep over compressed files.** Logs rotated into gzip files, queried with
    `gzip -dc | grep`. This is the floor: no index, no parse, every byte read.
    It is also hard to beat on a broad query that matches most lines.
-2. **SQLite with an index.** The same rows loaded into one table with a
-   B-tree index on the partition key and timestamp, queried with SQL. This is
-   the obvious "just use a database" answer. Loading goes through Python's
+2. **SQLite with indexes.** The same rows loaded into one table with B-tree
+   indexes that suit the questions asked, queried with SQL, with a cache that
+   holds the whole database. This is the obvious "just use a database" answer. Loading goes through Python's
    built-in `sqlite3` module (the real C library), so the ingest number for
    the baseline is SQLite's, not Python's.
 
-Both are measured by scripts in `scripts/` and their raw output lands in
-`results/`.
+`cmd/measure` runs every question on every system, stops if two of them return
+a different number of rows, and writes its numbers to `results/`.
 
 ## The hard problem
 
@@ -63,18 +73,24 @@ client ──POST /ingest──> engine ──append──> WAL (fsync by policy
                                   to <seg>.tmp, fsync, rename, update manifest
 ```
 
-- A **WAL record** is `len u32 | crc32 u32 | seq u64 | partition key | raw line`.
+- A **WAL record** is `len u32 | crc32 u32 | seq u64 | ts i64 | key | raw line`.
   Records are appended to a WAL file that rotates at a size limit. Recovery
   reads records until the first bad length or CRC and truncates there. A torn
-  tail record was never acknowledged, so dropping it is correct.
+  tail record was never acknowledged, so dropping it is correct. The same
+  damage in an older file is not a torn write, so the engine refuses to open.
 - **fsync policy** is `always` (fsync before every ack), `interval` (a
   background fsync every N ms; acks wait for it), or `never` (OS decides).
   A process crash loses nothing under any policy because the data is in the
   OS page cache. A power loss can lose un-fsynced acks under `interval` and
   `never`. The crash tests cover process kills only; that is stated.
-- A **partition** is `(partition field value, hour of timestamp)`. The field
-  defaults to `service`. Each partition owns one active segment and any
-  number of sealed segments under `data/<key>/<yyyymmddhh>/`.
+- A **partition** is `(partition field value, period of the timestamp)`. The
+  field defaults to `service` and the period to one hour. Each partition owns
+  one active segment and any number of sealed segments under
+  `segments/<key>-<hash of key>/<period>/`.
+- A segment is sealed when it reaches its size limit, or when all active
+  segments together hold too much, oldest rows first. Without the second rule
+  a quiet partition would hold its rows in memory and its WAL files on disk
+  for ever.
 - The **manifest** (`MANIFEST.json`, written to a temp file and renamed)
   lists sealed segments and the WAL sequence number through which they
   cover. Recovery opens the manifest, verifies each sealed segment's footer,
@@ -88,10 +104,10 @@ client ──POST /ingest──> engine ──append──> WAL (fsync by policy
 "PLSG" magic, version
 block 0: column 0 (zstd) | column 1 (zstd) | ... | raw lines (zstd)
 block 1: ...
-footer (zstd): rows, blocks[] {offset, per-column {offset, clen, rlen},
-               rows, ts min/max, zone maps}, dictionaries + bitmaps,
-               bloom filters, field stats
-footer length u32 | footer crc32 | "PLSG"
+footer (zstd JSON): per block the offset of each column, row count and zone
+                    maps; per segment the dictionaries with bitmaps, bloom
+                    filters, zone maps and WAL sequence range
+footer length u32 | uncompressed length u32 | footer crc32 | "PLSG"
 ```
 
 Each block holds up to N rows (default 8192). Within a block, each top-level
@@ -155,22 +171,23 @@ and bytes scanned versus total.
 
 ### Replication
 
-A replica is a second process on the same machine that streams WAL records
-from the primary over HTTP (`GET /wal?from=<seq>`), appends them to its own
-WAL and applies them to its own engine. `GET /ready` returns 200 once the
-replica's applied sequence is within `replica.lag` records of the primary's.
-After a pause the replica resumes from its last applied sequence. If the
-primary has already deleted the WAL files it needs, the replica reports that
-and must be re-seeded from a snapshot; it does not silently diverge.
+A replica is a second process that polls the primary for WAL records over
+HTTP (`GET /wal?from=<seq>`), in the format they have on disk, and applies
+them to its own engine and WAL under the same sequence numbers. `GET /ready`
+answers 200 while the replica has spoken to the primary in the last few
+seconds and is within `--max-lag` records of it. After a pause it resumes from
+its own last sequence. Each store has a random ID, so a replica cannot follow
+the wrong primary. If the primary has already deleted the WAL files the
+replica needs, the replica stops and says so; it is then rebuilt from a
+snapshot and follows from there.
 
 ### Snapshots
 
-`snapshot` uploads the manifest and every sealed segment to an S3 bucket
-(MinIO in Docker for tests) under a timestamped prefix, then uploads a
-`SNAPSHOT.json` listing them with sizes and checksums. `restore` downloads
-that listing, fetches each object, verifies checksums, and writes a manifest.
-Unsealed data (the active tail in the WAL) is not part of a snapshot; the
-command says how many rows it left behind.
+`snapshot` cuts every partition at one WAL sequence, seals, and uploads each
+segment to an S3 bucket under a timestamped prefix. `SNAPSHOT.json`, the list
+of files with sizes and SHA-256, goes last, so an interrupted upload is never
+mistaken for a snapshot. `restore` picks the newest one, checks every file and
+writes the manifest last.
 
 ### How this compares to Loki and ClickHouse
 
@@ -198,8 +215,8 @@ debugging aid. Both Loki and ClickHouse scale across machines; this does not.
    `go vet` and `go test ./...` on every push. The README shows real output.
 2. **Measured**: ingest rate, query p95 for a selective and a broad query,
    and bytes scanned with and without pushdown, against `gzip -dc | grep` and
-   SQLite with an index, on the public access-log sample and the synthetic
-   set. Numbers in `results/` with the exact command; the README says where
+   SQLite with an index, on the public access log and on generated
+   lines. Numbers in `results/` with the exact command; the README says where
    the engine loses.
 3. **Hard part**: tests that show each index pays for itself (bytes scanned
    and query time with each index disabled in turn), a segment-format
@@ -217,7 +234,7 @@ debugging aid. Both Loki and ClickHouse scale across machines; this does not.
 - The crash test (`go test -run TestCrash ./...`) kills the writer mid-segment
   at least 20 times and finds every acknowledged line and no partial line.
 - The public access-log sample loads, with its source and licence recorded.
-- README follows the STANDARDS layout with `Level 1 of 4` and the date.
+- README follows the STANDARDS layout. The level is tracked here, under Status.
 
 ## Decisions
 
@@ -235,3 +252,34 @@ Recorded as they are made, newest last.
 - 2026-12-25: SQLite baseline is driven from Python's built-in `sqlite3`
   (the real C library) rather than a pure-Go port, so the baseline is the
   tool people use and not a slower reimplementation of it.
+- 2026-12-25: a row enters its active segment while the lock that gave it its
+  sequence number is still held, so sequence order and row order are the same.
+  The first version did not do this, and a seal running beside an ingest could
+  mark rows as sealed that were in no segment. The cost is that a query can
+  see a row a moment before its writer is told it is durable.
+- 2026-12-25: comparisons are strict about type. `"500"` and `500` are
+  different values, in the scan and in every index. Converting between them
+  made the indexes disagree with the scan.
+- 2026-12-25: directory names carry a hash of the partition key. Windows and
+  macOS treat `API` and `api` as one directory, which overwrote segments.
+- 2026-12-26: Go 1.25 is the minimum, so the S3 client stays at v7.3.0; later
+  versions need 1.26.
+- 2026-12-26: the compose file uses Chainguard's MinIO build. Docker Hub and
+  Quay no longer allow anonymous pulls of `minio/minio`.
+- 2026-12-26: the public data set is the NASA Kennedy Space Center HTTP log
+  for July 1995 from the Internet Traffic Archive, which states the traces
+  "may be freely redistributed". It also asks for no analysis beyond general
+  traffic patterns, so the converter drops client addresses by default. The
+  file is downloaded, not kept in the repo.
+- 2026-12-26: measurements run in a GitHub Actions job (`measure.yml`). The
+  development laptop was busy with other work, and ingest rates varied about
+  tenfold between runs there. The README names the hardware of each number.
+- 2026-12-26: the first SQLite baseline was unfair to SQLite in three ways. Its
+  64 MB cache was too small for the database, one question had no index that
+  suited it, and the timer of each query included freeing the rows of the one
+  before, which added about 48 ms to a lookup that takes well under 1 ms. It
+  now has a cache for the whole database, an index for every question except
+  the text searches, and a timer that covers only the query.
+- 2026-12-26: partitions seal four at a time and share one manifest write.
+  Rewriting the manifest once per segment made sealing many small partitions
+  slow.
