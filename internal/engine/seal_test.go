@@ -21,6 +21,19 @@ func settle(t *testing.T, what string, ok func() bool) {
 	}
 }
 
+// sealed waits until the sealer has nothing left to do.
+func sealed(t *testing.T, e *Engine) {
+	t.Helper()
+	settle(t, "the sealer", func() bool {
+		e.sealMu.Lock()
+		defer e.sealMu.Unlock()
+		pinned := e.wal.KeptFrom(e.cfg.WALRetain)
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+		return len(e.fullLocked(pinned)) == 0
+	})
+}
+
 // TestQuietPartition gives one partition a single line and then fills
 // another. The line must not hold on to the whole log.
 func TestQuietPartition(t *testing.T) {

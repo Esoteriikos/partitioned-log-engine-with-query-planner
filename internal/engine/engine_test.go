@@ -53,9 +53,9 @@ func TestIngestQuerySealRecover(t *testing.T) {
 	if res.Rejected != 1 || res.Accepted != 1 {
 		t.Fatalf("reject: %+v", res)
 	}
-	settle(t, "a segment", func() bool { return e.Stats().Segments > 0 })
+	sealed(t, e)
 	st := e.Stats()
-	if st.ActiveRows == 0 {
+	if st.Segments == 0 || st.ActiveRows == 0 {
 		t.Fatalf("expected sealed and active data: %+v", st)
 	}
 	if st.Partitions != 3*3+1 { // 3 services x 3 hours (10000 s spans 10:00-12:46) + the no-ts row's partition
