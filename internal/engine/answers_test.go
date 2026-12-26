@@ -296,7 +296,5 @@ func TestActiveLimitSealsQuietPartitions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if st := e.Stats(); st.SealedThrough < 3000 {
-		t.Fatalf("sealed through %d of %d", st.SealedThrough, st.LastSeq)
-	}
+	settle(t, "most lines to be sealed", func() bool { return e.Stats().SealedThrough >= 3000 })
 }

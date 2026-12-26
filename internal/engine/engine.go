@@ -112,6 +112,11 @@ type Engine struct {
 	ingestMu sync.Mutex
 	sealMu   sync.Mutex // serialises seals and manifest writes
 
+	sealWake chan struct{} // there may be something to seal
+	sealQuit chan struct{}
+	sealDone chan struct{} // sealLoop has ended; nil if it never ran
+	sealed   *sync.Cond    // on mu: a seal has ended, or the engine closed
+
 	mu       sync.RWMutex
 	parts    map[string]*partition
 	order    []*partition // the same, sorted by key and period
@@ -119,7 +124,8 @@ type Engine struct {
 	added    uint64 // last sequence whose row is in a segment
 	storeID  string
 
-	closed bool
+	closed  bool
+	sealErr error // why the last seal failed, nil if it did not
 
 	// counters
 	ingested  int64
@@ -132,7 +138,8 @@ type Engine struct {
 // and WAL.
 func Open(cfg Config) (*Engine, error) {
 	cfg = cfg.withDefaults()
-	e := &Engine{cfg: cfg, parts: map[string]*partition{}}
+	e := &Engine{cfg: cfg, parts: map[string]*partition{}, sealWake: make(chan struct{}, 1), sealQuit: make(chan struct{})}
+	e.sealed = sync.NewCond(&e.mu)
 	if cfg.FS == vfs.OS {
 		if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
 			return nil, err
@@ -150,6 +157,9 @@ func Open(cfg Config) (*Engine, error) {
 		e.Close()
 		return nil, err
 	}
+	e.sealDone = make(chan struct{})
+	go e.sealLoop()
+	e.wakeSealer() // the log may hold more than the limits allow
 	return e, nil
 }
 
@@ -303,7 +313,7 @@ func (e *Engine) Apply(recs []wal.Record) error {
 	if _, err := e.store(recs, rows); err != nil {
 		return err
 	}
-	e.sealFull()
+	e.makeRoom()
 	return nil
 }
 
@@ -366,23 +376,86 @@ func (e *Engine) Ingest(lines [][]byte) (IngestResult, error) {
 	e.mu.Lock()
 	e.rejected += int64(res.Rejected)
 	e.mu.Unlock()
-	e.sealFull()
+	e.makeRoom()
 	return res, nil
 }
 
-// sealFull seals whatever has grown past the limits.
-func (e *Engine) sealFull() {
+func (e *Engine) wakeSealer() {
+	select {
+	case e.sealWake <- struct{}{}:
+	default: // it has yet to look, and will see this too
+	}
+}
+
+// makeRoom has the sealer look at what was just added, and waits while there
+// is twice as much unsealed as there should be. Without the wait, writers
+// faster than the disk would fill the memory.
+func (e *Engine) makeRoom() {
+	e.wakeSealer()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for !e.closed && e.sealErr == nil && e.unsealedLocked() > 2*e.cfg.ActiveBytes {
+		e.sealed.Wait()
+	}
+}
+
+// unsealedLocked is the size of all rows that are in no segment file yet.
+func (e *Engine) unsealedLocked() (n int64) {
+	for _, p := range e.parts {
+		if p.active != nil {
+			n += p.active.Bytes()
+		}
+		for _, b := range p.sealing {
+			n += b.Bytes()
+		}
+	}
+	return n
+}
+
+// sealLoop seals whatever grows past the limits. Only this loop does so, and
+// it decides anew before each seal: writers that each sealed what they had
+// found full would, by their turn, seal segments that had only just begun.
+func (e *Engine) sealLoop() {
+	defer close(e.sealDone)
+	for {
+		select {
+		case <-e.sealQuit:
+			return
+		case <-e.sealWake:
+		}
+		for e.sealFull() {
+		}
+	}
+}
+
+// sealFull seals the partitions past a limit and reports whether it is worth
+// looking again.
+func (e *Engine) sealFull() bool {
+	select {
+	case <-e.sealQuit:
+		return false
+	default:
+	}
+	e.sealMu.Lock()
+	defer e.sealMu.Unlock()
+	pinned := e.wal.KeptFrom(e.cfg.WALRetain)
 	e.mu.RLock()
-	full := e.fullLocked()
+	full := e.fullLocked(pinned)
 	e.mu.RUnlock()
 	if len(full) == 0 {
-		return
+		return false
 	}
-	if err := e.seal(full); err != nil {
+	err := e.seal(full)
+	if err != nil {
 		// The lines are durable in the WAL and still served from memory, so
-		// the caller's write stands. The next seal retries.
+		// their writers' acknowledgements stand. The next line retries.
 		fmt.Fprintf(os.Stderr, "engine: seal: %v\n", err)
 	}
+	e.mu.Lock()
+	e.sealErr = err
+	e.sealed.Broadcast()
+	e.mu.Unlock()
+	return err == nil
 }
 
 // store logs the records, adds the rows to their active segments, and
@@ -408,23 +481,32 @@ func (e *Engine) store(recs []wal.Record, rows []segment.Row) (uint64, error) {
 	return last, e.wal.WaitDurable(last)
 }
 
-// fullLocked lists the partitions to seal: any past the segment size, and,
-// when all active segments together hold too much, the ones with the oldest
-// rows until half of the limit is free. Without the second rule a quiet
-// partition would keep its rows in memory, and the WAL files behind them on
-// disk, for ever. Caller holds mu.
-func (e *Engine) fullLocked() []*partition {
+// fullLocked lists the partitions to seal:
+//
+//   - any past the segment size, or left over from a seal that failed;
+//   - any with a row older than pinned, the first sequence the log needs to
+//     keep, because that row alone would keep every log file after it;
+//   - when all active segments together hold too much, those with the oldest
+//     rows until half of the limit is free.
+//
+// Caller holds mu.
+func (e *Engine) fullLocked(pinned uint64) []*partition {
 	var full, rest []*partition
 	var total int64
 	for _, p := range e.parts {
-		switch {
-		case p.active == nil && len(p.sealing) == 0:
-		case len(p.sealing) > 0 || p.active.Bytes() >= e.cfg.SegmentBytes:
+		if len(p.sealing) > 0 {
 			full = append(full, p)
-		default:
-			rest = append(rest, p)
-			total += p.active.Bytes()
+			continue
 		}
+		if p.active == nil || p.active.Rows() == 0 {
+			continue
+		}
+		if lo, _ := p.active.SeqRange(); lo < pinned || p.active.Bytes() >= e.cfg.SegmentBytes {
+			full = append(full, p)
+			continue
+		}
+		rest = append(rest, p)
+		total += p.active.Bytes()
 	}
 	if total < e.cfg.ActiveBytes {
 		return full
@@ -444,10 +526,8 @@ func (e *Engine) fullLocked() []*partition {
 // seal writes the active segments of ps, and any whose earlier seal failed,
 // to segment files, then records them all in the manifest at once. A crash in
 // between leaves files no manifest names; their rows are still in the WAL.
+// Caller holds sealMu.
 func (e *Engine) seal(ps []*partition) error {
-	e.sealMu.Lock()
-	defer e.sealMu.Unlock()
-
 	todo := make([][]*segment.Builder, len(ps))
 	waiting := false
 	e.mu.Lock()
@@ -576,6 +656,8 @@ func (e *Engine) Seal() (int, error) {
 // cut at. All partitions are cut at the same point, so the segments ending at
 // or before it hold exactly the lines up to it, even with writers running.
 func (e *Engine) SealThrough() (n int, through uint64, err error) {
+	e.sealMu.Lock()
+	defer e.sealMu.Unlock()
 	e.ingestMu.Lock()
 	e.mu.Lock()
 	through = e.added
@@ -588,7 +670,11 @@ func (e *Engine) SealThrough() (n int, through uint64, err error) {
 	}
 	e.mu.Unlock()
 	e.ingestMu.Unlock()
-	if err := e.seal(ps); err != nil {
+	err = e.seal(ps)
+	e.mu.Lock()
+	e.sealed.Broadcast()
+	e.mu.Unlock()
+	if err != nil {
 		return 0, 0, err
 	}
 	return len(ps), through, nil
@@ -658,7 +744,12 @@ func (e *Engine) Close() error {
 		return nil
 	}
 	e.closed = true
+	e.sealed.Broadcast()
 	e.mu.Unlock()
+	close(e.sealQuit)
+	if e.sealDone != nil {
+		<-e.sealDone
+	}
 	var err error
 	if e.wal != nil {
 		err = e.wal.Close()
