@@ -5,6 +5,7 @@
 //	plog query   (--addr URL | --dir DATA) -q Q  run a filter
 //	plog explain (--addr URL | --dir DATA) -q Q  show the plan
 //	plog gen     -n N --out FILE                 write generated log lines
+//	plog replica --primary URL --dir DATA2       follow a server and serve reads
 //	plog status  --addr URL                      engine counters
 //	plog seal    --addr URL                      seal active segments
 package main
@@ -12,7 +13,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -27,6 +30,7 @@ import (
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/api"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/engine"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/gen"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/replica"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
 )
 
@@ -41,6 +45,7 @@ var commands = map[string]func([]string, io.Writer) error{}
 
 func init() {
 	commands["serve"] = cmdServe
+	commands["replica"] = cmdReplica
 	commands["ingest"] = cmdIngest
 	commands["query"] = cmdQuery
 	commands["explain"] = cmdExplain
@@ -139,6 +144,39 @@ func cmdServe(args []string, w io.Writer) error {
 		return err
 	}
 	return waitForSignal(srv)
+}
+
+func cmdReplica(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("replica", flag.ContinueOnError)
+	var ef engineFlags
+	ef.bind(fs)
+	addr := fs.String("addr", "127.0.0.1:8081", "listen address")
+	primary := fs.String("primary", "127.0.0.1:8080", "address of the server to follow")
+	maxLag := fs.Uint64("max-lag", 0, "records behind the primary at which /ready still answers 200")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	e, err := ef.open()
+	if err != nil {
+		return err
+	}
+	defer e.Close()
+	f := replica.New(e, replica.Options{Primary: *primary, MaxLag: *maxLag})
+	h := api.New(e)
+	h.ReadOnly = true
+	h.Ready = f.Ready
+	srv, err := h.ListenAndServe(*addr)
+	if err != nil {
+		return err
+	}
+	defer srv.Close()
+	fmt.Fprintf(w, "plog: replica of %s on http://%s, resuming after sequence %d\n", *primary, *addr, e.AppliedSeq())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := f.Run(ctx); !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
 }
 
 func waitForSignal(srv *http.Server) error {
