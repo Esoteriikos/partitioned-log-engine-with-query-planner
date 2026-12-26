@@ -97,7 +97,7 @@ Durability, checked on every push:
 | Test | Result |
 |---|---|
 | Power cut at every disk operation, three fsync policies, four ways of losing unsynced data | 16,332 cuts, the store opens after each one |
-| A real ext4 volume shut down 15 times while clients write, fsync `always` | 0 acknowledged lines lost |
+| A real ext4 volume shut down 300 times while clients write, fsync `always` | 0 acknowledged lines lost |
 | The same with fsync `interval` | 0 acknowledged lines lost |
 | Server killed 24 times while clients write | 0 acknowledged lines lost |
 

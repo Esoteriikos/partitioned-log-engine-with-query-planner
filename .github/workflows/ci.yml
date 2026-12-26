@@ -60,14 +60,6 @@ jobs:
           go test -c -o /tmp/plog.test ./cmd/plog
           mkdir -p /tmp/ext4
           sudo PLOG_EXT4_DIR=/tmp/ext4 PLOG_EXT4_CUTS=60 /tmp/plog.test -test.run 'Ext4' -test.v
-      - if: always()
-        name: The same without the fix
-        run: |
-          git fetch -q --depth 1 origin 0ef149d8 || git fetch -q origin main
-          git checkout FETCH_HEAD -- internal/wal/wal.go
-          go test -c -o /tmp/old.test ./cmd/plog
-          mkdir -p /tmp/ext4old
-          sudo PLOG_EXT4_DIR=/tmp/ext4old PLOG_EXT4_CUTS=60 /tmp/old.test -test.run 'PowerLossExt4' -test.v
 
   # Runs the benchmarks on the base branch and on the change, on one machine.
   compare:
