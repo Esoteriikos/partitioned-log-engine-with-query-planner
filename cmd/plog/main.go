@@ -9,6 +9,7 @@
 //	plog snapshot --addr URL                     copy sealed segments to S3 (server side)
 //	plog snapshots                               list snapshots
 //	plog restore --dir NEWDIR                    build a data directory from a snapshot
+//	plog convert --out FILE ACCESS_LOG[.gz]      Common Log Format to JSON lines
 //	plog status  --addr URL                      engine counters
 //	plog seal    --addr URL                      seal active segments
 package main
@@ -50,6 +51,7 @@ var commands = map[string]func([]string, io.Writer) error{}
 func init() {
 	commands["serve"] = cmdServe
 	commands["replica"] = cmdReplica
+	commands["convert"] = cmdConvert
 	commands["ingest"] = cmdIngest
 	commands["snapshot"] = cmdSnapshot
 	commands["snapshots"] = cmdSnapshots
@@ -96,7 +98,7 @@ func sorted(s []string) []string {
 // engineFlags are shared by every command that opens a data directory.
 type engineFlags struct {
 	dir, tsField, keyField, fsync string
-	fsyncInterval                 time.Duration
+	fsyncInterval, span           time.Duration
 	segmentBytes                  int64
 	walFileBytes                  int64
 	blockRows, walRetain          int
@@ -107,6 +109,7 @@ func (f *engineFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.dir, "dir", "data", "data directory")
 	fs.StringVar(&f.tsField, "ts-field", "ts", "field holding the timestamp")
 	fs.StringVar(&f.keyField, "key-field", "service", "field used as the partition key")
+	fs.DurationVar(&f.span, "partition-span", time.Hour, "time covered by one partition, in whole hours")
 	fs.StringVar(&f.fsync, "fsync", "always", "fsync policy: always, interval or never")
 	fs.DurationVar(&f.fsyncInterval, "fsync-interval", 50*time.Millisecond, "fsync period for the interval policy")
 	fs.Int64Var(&f.segmentBytes, "segment-bytes", 32<<20, "seal the active segment past this size")
@@ -121,7 +124,7 @@ func (f *engineFlags) config() (engine.Config, error) {
 	if err != nil {
 		return engine.Config{}, err
 	}
-	return engine.Config{Dir: f.dir, TSField: f.tsField, KeyField: f.keyField, FsyncPolicy: pol, FsyncInterval: f.fsyncInterval,
+	return engine.Config{Dir: f.dir, TSField: f.tsField, KeyField: f.keyField, PartitionSpan: f.span, FsyncPolicy: pol, FsyncInterval: f.fsyncInterval,
 		SegmentBytes: f.segmentBytes, BlockRows: f.blockRows, WALFileBytes: f.walFileBytes, WALRetain: f.walRetain, NoIndexes: f.noIndexes}, nil
 }
 
@@ -330,7 +333,7 @@ func cmdQuery(args []string, w io.Writer) error {
 	t.bind(fs)
 	q := fs.String("q", "*", "filter expression")
 	limit := fs.Int("limit", 20, "lines to print (0: count only)")
-	noPush := fs.Bool("no-pushdown", false, "scan every block, ignoring indexes")
+	noPush := fs.Bool("no-pushdown", false, "read every block of every partition, using no index")
 	asJSON := fs.Bool("json", false, "print the full JSON response")
 	if err := fs.Parse(args); err != nil {
 		return err

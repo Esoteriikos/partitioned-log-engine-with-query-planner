@@ -23,6 +23,7 @@ type Config struct {
 	Dir           string
 	TSField       string        // default "ts"
 	KeyField      string        // default "service"
+	PartitionSpan time.Duration // time covered by one partition, in whole hours; default 1h
 	FsyncPolicy   wal.Policy    // default always
 	FsyncInterval time.Duration // for SyncInterval
 	SegmentBytes  int64         // seal the active segment past this many bytes (compressed blocks + open rows); default 32 MiB
@@ -40,6 +41,7 @@ func (c Config) withDefaults() Config {
 	if c.KeyField == "" {
 		c.KeyField = "service"
 	}
+	c.PartitionSpan = max(c.PartitionSpan.Truncate(time.Hour), time.Hour)
 	if c.SegmentBytes <= 0 {
 		c.SegmentBytes = 32 << 20
 	}
@@ -164,10 +166,6 @@ func (e *Engine) WAL() *wal.WAL { return e.wal }
 
 func (e *Engine) partitionID(key, hour string) string { return key + "/" + hour }
 
-func hourOf(ms int64) string {
-	return time.UnixMilli(ms).UTC().Format("2006010215")
-}
-
 func (e *Engine) loadManifest() error {
 	data, err := os.ReadFile(filepath.Join(e.cfg.Dir, "MANIFEST.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -242,7 +240,7 @@ func (e *Engine) replayWAL() error {
 		if err != nil {
 			return fmt.Errorf("engine: WAL record %d: %w", rec.Seq, err)
 		}
-		p := e.part(row.Key, hourOf(row.TS))
+		p := e.part(row.Key, periodOf(row.TS, e.cfg.PartitionSpan))
 		for _, s := range p.sealed {
 			if rec.Seq >= s.entry.MinSeq && rec.Seq <= s.entry.MaxSeq {
 				return nil
@@ -374,7 +372,7 @@ func (e *Engine) store(recs []wal.Record, rows []segment.Row) (uint64, error) {
 	last := seqs[len(seqs)-1]
 	e.mu.Lock()
 	for i, row := range rows {
-		e.addRow(e.part(row.Key, hourOf(row.TS)), row, seqs[i])
+		e.addRow(e.part(row.Key, periodOf(row.TS, e.cfg.PartitionSpan)), row, seqs[i])
 		e.bytesIn += int64(len(row.Raw))
 	}
 	e.ingested += int64(len(rows))
