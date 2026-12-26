@@ -184,6 +184,7 @@ func run() error {
 		Notes: []string{
 			"Each system has read all of its data once before the timed runs.",
 			"Each query returns every matching line. The engine and SQLite run in one thread inside a process; grep includes starting gzip and grep.",
+			"The result of one query is freed before the next is timed.",
 			"Within a round the systems take turns, so other load on the machine falls on all of them.",
 			"SQLite has an index suited to every question except the text searches, and a cache that holds its whole database.",
 			"SQLite rows are parsed before its ingest clock starts; the engine's ingest time includes parsing and indexing.",
@@ -408,6 +409,7 @@ func timeIngest(rep *report, ds dataset, data [][]byte, repeats int, tmp string,
 }
 
 func askPlog(e *engine.Engine, q question, full bool, a *answer) (int, time.Duration, error) {
+	runtime.GC() // clear the previous result, so this query is not timed doing it
 	start := time.Now()
 	res, err := e.Query(q.Plog, engine.QueryOptions{Limit: 1 << 30, NoPushdown: full})
 	took := time.Since(start)

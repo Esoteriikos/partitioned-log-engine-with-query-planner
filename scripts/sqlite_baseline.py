@@ -5,6 +5,7 @@ parsed before the clock starts, which favours SQLite over the engine, whose
 ingest time includes parsing.
 """
 
+import gc
 import json
 import os
 import sqlite3
@@ -70,6 +71,9 @@ def load(req: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> None:
+    # Nothing here makes reference cycles, and a collection over a large result
+    # would be timed as part of the query.
+    gc.disable()
     db: sqlite3.Connection | None = None
     for line in sys.stdin:
         req = json.loads(line)
@@ -84,6 +88,7 @@ def main() -> None:
             spent = time.perf_counter() - start
             plan = db.execute(f"EXPLAIN QUERY PLAN SELECT raw FROM logs WHERE {req['sql']}").fetchall()
             reply = {"rows": len(rows), "seconds": spent, "plan": "; ".join(p[3] for p in plan)}
+            del rows  # freed here, or the next query would be timed freeing them
         else:
             reply = {"error": f"bad request {req['op']}"}
         print(json.dumps(reply), flush=True)
