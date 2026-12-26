@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ type Config struct {
 	BlockRows     int           // rows per block; default 8192
 	WALFileBytes  int64         // start a new WAL file past this many bytes; default 64 MiB
 	WALRetain     int           // WAL files kept beyond what sealed segments cover; default 4
-	NoIndexes     bool          // build no dictionaries, blooms or zone maps (for measurement)
+	Without       index.Set     // kinds of index not to build (for measuring what each is worth)
 }
 
 func (c Config) withDefaults() Config {
@@ -79,6 +80,7 @@ type Manifest struct {
 
 type partition struct {
 	key, hour string
+	from, to  int64 // first and last millisecond of the period
 	dir       string
 	active    *segment.Builder
 	sealing   []*segment.Builder // finished and waiting for their file, still queryable
@@ -106,6 +108,7 @@ type Engine struct {
 
 	mu       sync.RWMutex
 	parts    map[string]*partition
+	order    []*partition // the same, sorted by key and period
 	manifest Manifest
 	added    uint64 // last sequence whose row is in a segment
 	storeID  string
@@ -204,7 +207,12 @@ func (e *Engine) part(key, hour string) *partition {
 	p, ok := e.parts[id]
 	if !ok {
 		p = &partition{key: key, hour: hour, dir: filepath.Join(e.cfg.Dir, "segments", dirName(key), hour), nextID: 1}
+		p.from, p.to = periodRange(hour)
 		e.parts[id] = p
+		i, _ := slices.BinarySearchFunc(e.order, p, func(a, b *partition) int {
+			return cmp.Or(cmp.Compare(a.key, b.key), cmp.Compare(a.hour, b.hour))
+		})
+		e.order = slices.Insert(e.order, i, p)
 	}
 	return p
 }
@@ -293,7 +301,7 @@ func (e *Engine) AppliedSeq() uint64 {
 // addRow appends to a partition's active builder. Caller holds mu.
 func (e *Engine) addRow(p *partition, row segment.Row, seq uint64) {
 	if p.active == nil {
-		p.active = segment.NewBuilder(segment.Options{Key: p.key, Hour: p.hour, TSField: e.cfg.TSField, BlockRows: e.cfg.BlockRows, NoIndexes: e.cfg.NoIndexes})
+		p.active = segment.NewBuilder(segment.Options{Key: p.key, Hour: p.hour, TSField: e.cfg.TSField, BlockRows: e.cfg.BlockRows, Without: e.cfg.Without})
 	}
 	p.active.Add(row, seq)
 }

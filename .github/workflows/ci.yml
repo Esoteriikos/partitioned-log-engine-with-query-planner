@@ -39,3 +39,25 @@ jobs:
       - name: Every system returns the same rows
         if: runner.os == 'Linux'
         run: go run ./cmd/measure --lines 50000 --ingest-lines 10000 --ingest-repeats 1 --rounds 1 --out /tmp/generated.json
+
+  # Runs the benchmarks on the base branch and on the change, on one machine.
+  compare:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Benchmarks before and after
+        run: |
+          git worktree add ../base "origin/$GITHUB_BASE_REF"
+          cp internal/engine/bench_test.go ../base/internal/engine/
+          for i in 1 2 3; do
+            (cd ../base && go test ./internal/engine -run XXX -bench . -benchtime 300x) | grep ^Benchmark | sed 's/^/before /' || true
+            go test ./internal/engine -run XXX -bench . -benchtime 300x | grep ^Benchmark | sed 's/^/after  /'
+          done | tee /tmp/bench.txt
+          grep -q '^after' /tmp/bench.txt

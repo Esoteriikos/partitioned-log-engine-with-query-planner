@@ -36,6 +36,7 @@ import (
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/api"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/engine"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/gen"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/index"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/replica"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/snapshot"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
@@ -105,7 +106,7 @@ type engineFlags struct {
 	segmentBytes                  int64
 	walFileBytes                  int64
 	blockRows, walRetain          int
-	noIndexes                     bool
+	without                       string
 }
 
 func (f *engineFlags) bind(fs *flag.FlagSet) {
@@ -119,7 +120,7 @@ func (f *engineFlags) bind(fs *flag.FlagSet) {
 	fs.IntVar(&f.blockRows, "block-rows", 8192, "rows per block")
 	fs.Int64Var(&f.walFileBytes, "wal-file-bytes", 64<<20, "start a new WAL file past this size")
 	fs.IntVar(&f.walRetain, "wal-retain", 4, "WAL files kept beyond the sealed point, for replicas")
-	fs.BoolVar(&f.noIndexes, "no-indexes", false, "build no indexes (for measuring what they are worth)")
+	fs.StringVar(&f.without, "without", "", "kinds of index not to build: bitmap, bloom, zone or all (for measuring what each is worth)")
 }
 
 func (f *engineFlags) config() (engine.Config, error) {
@@ -127,8 +128,12 @@ func (f *engineFlags) config() (engine.Config, error) {
 	if err != nil {
 		return engine.Config{}, err
 	}
+	without, err := index.ParseSet(f.without)
+	if err != nil {
+		return engine.Config{}, err
+	}
 	return engine.Config{Dir: f.dir, TSField: f.tsField, KeyField: f.keyField, PartitionSpan: f.span, FsyncPolicy: pol, FsyncInterval: f.fsyncInterval,
-		SegmentBytes: f.segmentBytes, BlockRows: f.blockRows, WALFileBytes: f.walFileBytes, WALRetain: f.walRetain, NoIndexes: f.noIndexes}, nil
+		SegmentBytes: f.segmentBytes, BlockRows: f.blockRows, WALFileBytes: f.walFileBytes, WALRetain: f.walRetain, Without: without}, nil
 }
 
 func (f *engineFlags) open() (*engine.Engine, error) {

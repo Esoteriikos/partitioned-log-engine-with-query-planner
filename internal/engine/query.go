@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,60 +45,55 @@ type Result struct {
 	Plan    string        `json:"plan,omitempty"`
 }
 
+// target is one partition a query must look at.
 type target struct {
-	p       *partition
-	readers []*segment.Reader // sealed, then views of sealing/active builders
-	pending [][]segment.Row   // open-block rows per view
-	tail    []bool            // whether the reader is a view of an unsealed segment
+	p      *partition
+	sealed []*sealedSeg
+	tails  []tail
+}
+
+// tail is a view of an unsealed segment: its encoded blocks, and the rows of
+// the block still open.
+type tail struct {
+	r    *segment.Reader
+	rows []segment.Row
 }
 
 // snapshot picks the partitions a query must look at, under the read lock,
 // and returns stable views of their segments.
-func (e *Engine) snapshot(ex query.Expr, pushdown bool) ([]target, int) {
+func (e *Engine) snapshot(ex query.Expr, pushdown bool) (out []target, pruned int) {
 	lo, hi := int64(math.MinInt64), int64(math.MaxInt64)
 	var keys []string
 	if pushdown {
 		lo, hi = planner.TimeRange(ex, e.cfg.TSField)
 		keys = planner.KeyValues(ex, e.cfg.KeyField)
 	}
-	keySet := map[string]bool{}
-	for _, k := range keys {
-		keySet[k] = true
-	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	var out []target
-	pruned := 0
-	ids := make([]string, 0, len(e.parts))
-	for id := range e.parts {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		p := e.parts[id]
-		from, to := periodRange(p.hour)
-		if (keys != nil && !keySet[p.key]) || to < lo || from > hi {
+	for _, p := range e.order {
+		if p.to < lo || p.from > hi || keys != nil && !slices.Contains(keys, p.key) {
 			pruned++
 			continue
 		}
-		t := target{p: p}
-		for _, s := range p.sealed {
-			t.readers = append(t.readers, s.reader)
-			t.pending = append(t.pending, nil)
-			t.tail = append(t.tail, false)
-		}
-		for _, b := range append(append([]*segment.Builder(nil), p.sealing...), p.active) {
-			if b == nil || b.Rows() == 0 {
-				continue
-			}
+		t := target{p: p, sealed: p.sealed}
+		for _, b := range p.sealing {
 			r, rows := b.View()
-			t.readers = append(t.readers, r)
-			t.pending = append(t.pending, rows)
-			t.tail = append(t.tail, true)
+			t.tails = append(t.tails, tail{r, rows})
+		}
+		if p.active != nil && p.active.Rows() > 0 {
+			r, rows := p.active.View()
+			t.tails = append(t.tails, tail{r, rows})
 		}
 		out = append(out, t)
 	}
 	return out, pruned
+}
+
+func rawBytes(rows []segment.Row) (n int64) {
+	for i := range rows {
+		n += int64(len(rows[i].Raw))
+	}
+	return n
 }
 
 // Query parses q and runs it.
@@ -111,36 +106,40 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	fields := query.Fields(ex)
+	f := planner.Compile(ex)
 	targets, pruned := e.snapshot(ex, !opts.NoPushdown)
 	res := &Result{}
 	res.Stats.PartitionsPruned = pruned
 	res.Stats.Partitions = len(targets)
+	popts := planner.Options{FullScan: opts.NoPushdown}
+	scan := func(r *segment.Reader, pl planner.SegmentPlan) error {
+		res.Stats.Segments++
+		res.Stats.BytesTotal += pl.TotalBytes
+		res.Stats.EstimatedBytes += pl.EstBytes
+		res.Stats.EstimatedMaxRows += pl.EstRows
+		res.Stats.BlocksSkipped += pl.BlockSkips
+		return scanBlocks(r, &pl, opts, res)
+	}
 	for _, t := range targets {
-		for i, r := range t.readers {
-			pl := planner.Plan(ex, r, fields, !opts.NoPushdown)
-			res.Stats.BytesTotal += pl.TotalBytes
-			if t.pending[i] != nil {
-				// the active tail: every pending row is evaluated in memory
-				for _, row := range t.pending[i] {
-					res.Stats.BytesTotal += int64(len(row.Raw))
-				}
-			}
-			res.Stats.Segments++
-			if pl.Skip.Yes && !t.tail[i] {
+		for _, s := range t.sealed {
+			pl := f.Plan(s.reader, popts)
+			if pl.Skip {
+				res.Stats.Segments++
 				res.Stats.SegmentsSkipped++
+				res.Stats.BytesTotal += pl.TotalBytes
 				continue
 			}
-			res.Stats.EstimatedBytes += pl.EstBytes
-			res.Stats.EstimatedMaxRows += pl.EstRows
-			res.Stats.BlocksSkipped += pl.BlockSkips
-			if !pl.Skip.Yes {
-				if err := e.scanBlocks(ex, r, pl.Blocks, opts, res); err != nil {
-					return nil, err
-				}
+			if err := scan(s.reader, pl); err != nil {
+				return nil, err
 			}
-			if rows := t.pending[i]; len(rows) > 0 {
-				if err := e.scanRows(ex, rows, opts, res); err != nil {
+		}
+		for _, tl := range t.tails {
+			if err := scan(tl.r, f.Plan(tl.r, popts)); err != nil {
+				return nil, err
+			}
+			res.Stats.BytesTotal += rawBytes(tl.rows)
+			if len(tl.rows) > 0 {
+				if err := scanRows(f, tl.rows, opts, res); err != nil {
 					return nil, err
 				}
 			}
@@ -150,13 +149,9 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 	return res, nil
 }
 
-func (e *Engine) scanBlocks(ex query.Expr, r *segment.Reader, blocks []int, opts QueryOptions, res *Result) error {
+func scanBlocks(r *segment.Reader, pl *planner.SegmentPlan, opts QueryOptions, res *Result) error {
 	m := r.Meta()
-	indexes := r
-	if opts.NoPushdown {
-		indexes = nil
-	}
-	for _, bi := range blocks {
+	for _, bi := range pl.Blocks {
 		b := m.Blocks[bi]
 		res.Stats.Blocks++
 		res.Stats.RowsEvaluated += b.Rows
@@ -173,7 +168,7 @@ func (e *Engine) scanBlocks(ex query.Expr, r *segment.Reader, blocks []int, opts
 			cache[f] = vals
 			return vals, true, nil
 		}
-		matches, err := planner.Eval(ex, indexes, b.FirstRow, b.Rows, col)
+		matches, err := pl.Eval(b.FirstRow, b.Rows, col)
 		if err != nil {
 			return err
 		}
@@ -207,19 +202,19 @@ func (e *Engine) scanBlocks(ex query.Expr, r *segment.Reader, blocks []int, opts
 }
 
 // scanRows evaluates in-memory rows of the open block of an active segment.
-func (e *Engine) scanRows(ex query.Expr, rows []segment.Row, opts QueryOptions, res *Result) error {
+func scanRows(f *planner.Filter, rows []segment.Row, opts QueryOptions, res *Result) error {
 	res.Stats.ActiveRows += len(rows)
 	res.Stats.RowsEvaluated += len(rows)
 	cols := map[string][]segment.Value{}
-	col := func(f string) ([]segment.Value, bool, error) {
-		if v, ok := cols[f]; ok {
+	col := func(name string) ([]segment.Value, bool, error) {
+		if v, ok := cols[name]; ok {
 			return v, true, nil
 		}
 		vals := make([]segment.Value, len(rows))
 		found := false
 		for i, row := range rows {
 			for _, fl := range row.Fields {
-				if fl.Name == f {
+				if fl.Name == name {
 					vals[i] = fl.Value
 					found = true
 					break
@@ -229,10 +224,10 @@ func (e *Engine) scanRows(ex query.Expr, rows []segment.Row, opts QueryOptions, 
 		if !found {
 			return nil, false, nil
 		}
-		cols[f] = vals
+		cols[name] = vals
 		return vals, true, nil
 	}
-	matches, err := planner.Eval(ex, nil, 0, len(rows), col)
+	matches, err := f.EvalRows(len(rows), col)
 	if err != nil {
 		return err
 	}
@@ -258,7 +253,8 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fields := query.Fields(ex)
+	f := planner.Compile(ex)
+	popts := planner.Options{FullScan: opts.NoPushdown, Explain: true}
 	targets, pruned := e.snapshot(ex, !opts.NoPushdown)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "query: %s\n", ex)
@@ -275,29 +271,14 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	var estRows int
 	for _, t := range targets {
 		fmt.Fprintf(&sb, "partition %s/%s\n", t.p.key, t.p.hour)
-		for i, r := range t.readers {
-			pl := planner.Plan(ex, r, fields, !opts.NoPushdown)
+		for _, sg := range t.sealed {
+			pl := f.Plan(sg.reader, popts)
 			total += pl.TotalBytes
 			segs++
-			name := "active"
-			if pl.Path != "" {
-				name = filepath.Base(pl.Path)
-			}
-			if t.tail[i] {
-				n := len(t.pending[i])
-				fmt.Fprintf(&sb, "  %-15s scan  %d encoded blocks + %d rows in memory, indexes come at seal\n", name, len(r.Meta().Blocks), n)
-				est += pl.EstBytes
-				for _, row := range t.pending[i] {
-					est += int64(len(row.Raw))
-					total += int64(len(row.Raw))
-				}
-				estRows += pl.EstRows + n
-				blocks += len(pl.Blocks)
-				continue
-			}
-			if pl.Skip.Yes {
+			name := filepath.Base(sg.reader.Path())
+			if pl.Skip {
 				skipped++
-				fmt.Fprintf(&sb, "  %-15s skip  %s\n", name, pl.Skip.Reason)
+				fmt.Fprintf(&sb, "  %-15s skip  %s\n", name, pl.Reason)
 				continue
 			}
 			blocks += len(pl.Blocks)
@@ -309,6 +290,16 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 				why = " (" + pl.BlockWhy + ")"
 			}
 			fmt.Fprintf(&sb, "  %-15s scan  %d/%d blocks, %s of %s, rows <= %d%s\n", name, len(pl.Blocks), len(pl.Blocks)+pl.BlockSkips, fmtBytes(pl.EstBytes), fmtBytes(pl.TotalBytes), pl.EstRows, why)
+		}
+		for _, tl := range t.tails {
+			pl := f.Plan(tl.r, popts)
+			segs++
+			blocks += len(pl.Blocks)
+			blocksSkipped += pl.BlockSkips
+			est += pl.EstBytes + rawBytes(tl.rows)
+			total += pl.TotalBytes + rawBytes(tl.rows)
+			estRows += pl.EstRows + len(tl.rows)
+			fmt.Fprintf(&sb, "  %-15s scan  %d encoded blocks + %d rows in memory, indexes come at seal\n", "active", len(tl.r.Meta().Blocks), len(tl.rows))
 		}
 	}
 	pct := 0.0

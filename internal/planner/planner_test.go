@@ -45,7 +45,7 @@ func plan(t *testing.T, r *segment.Reader, q string) SegmentPlan {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Plan(e, r, query.Fields(e), true)
+	return Compile(e).Plan(r, Options{Explain: true})
 }
 
 func TestSegmentSkips(t *testing.T) {
@@ -79,12 +79,12 @@ func TestSegmentSkips(t *testing.T) {
 	}
 	for _, c := range cases {
 		p := plan(t, r, c.q)
-		if p.Skip.Yes != c.skip {
-			t.Errorf("%s: skip=%v (%s) want %v", c.q, p.Skip.Yes, p.Skip.Reason, c.skip)
+		if p.Skip != c.skip {
+			t.Errorf("%s: skip=%v (%s) want %v", c.q, p.Skip, p.Reason, c.skip)
 			continue
 		}
-		if c.skip && !strings.Contains(p.Skip.Reason, c.reason) {
-			t.Errorf("%s: reason %q want %q", c.q, p.Skip.Reason, c.reason)
+		if c.skip && !strings.Contains(p.Reason, c.reason) {
+			t.Errorf("%s: reason %q want %q", c.q, p.Reason, c.reason)
 		}
 	}
 }
@@ -93,7 +93,7 @@ func TestBlockSkipsAndEstimates(t *testing.T) {
 	r := buildSegment(t)
 	// rows 300..399 live in block 3 (100 rows per block, one row per second)
 	p := plan(t, r, `ts >= "2026-12-25T10:05:00Z" AND ts < "2026-12-25T10:06:40Z"`)
-	if p.Skip.Yes || len(p.Blocks) != 1 || p.Blocks[0] != 3 || p.BlockSkips != 9 {
+	if p.Skip || len(p.Blocks) != 1 || p.Blocks[0] != 3 || p.BlockSkips != 9 {
 		t.Fatalf("time range plan: %+v", p)
 	}
 	if p.EstBytes >= p.TotalBytes || p.EstBytes <= 0 {
@@ -111,8 +111,8 @@ func TestBlockSkipsAndEstimates(t *testing.T) {
 	}
 	// without pushdown everything is scanned
 	e, _ := query.Parse(`status = 418`, query.Options{})
-	p = Plan(e, r, query.Fields(e), false)
-	if p.Skip.Yes || len(p.Blocks) != 10 || p.BlockSkips != 0 || p.EstBytes <= 0 || p.EstBytes > p.TotalBytes {
+	p = Compile(e).Plan(r, Options{FullScan: true})
+	if p.Skip || len(p.Blocks) != 10 || p.BlockSkips != 0 || p.EstBytes <= 0 || p.EstBytes > p.TotalBytes {
 		t.Fatalf("no pushdown plan %+v", p)
 	}
 }
@@ -130,9 +130,13 @@ func TestEval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		p := Compile(e).Plan(r, Options{})
 		n := 0
 		for bi, b := range r.Meta().Blocks {
-			m, err := Eval(e, r, b.FirstRow, b.Rows, col(bi))
+			if p.Skip {
+				break
+			}
+			m, err := p.Eval(b.FirstRow, b.Rows, col(bi))
 			if err != nil {
 				t.Fatal(err)
 			}
