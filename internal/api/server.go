@@ -6,14 +6,16 @@
 //	GET  /status            engine counters
 //	GET  /health            200 when up
 //	GET  /ready             200 when caught up (replica) or always (primary)
-//	GET  /wal?from=&max=    WAL records as JSON lines, for replicas
+//	GET  /wal?from=&max=    WAL records in the on-disk format, for replicas
 //	POST /seal              seal every active segment
 package api
 
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -26,7 +28,9 @@ import (
 type Server struct {
 	E     *engine.Engine
 	Ready func() (bool, string) // nil means always ready
-	mux   *http.ServeMux
+	// ReadOnly refuses writes, for a replica.
+	ReadOnly bool
+	mux      *http.ServeMux
 }
 
 // New builds the handler.
@@ -48,10 +52,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.Serve
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false) // return log lines as they were written
+	enc.Encode(v)
 }
 
 func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
+	if s.ReadOnly {
+		writeJSON(w, 403, map[string]string{"error": "this is a replica; write to the primary"})
+		return
+	}
 	sc := bufio.NewScanner(r.Body)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	var batch [][]byte
@@ -156,41 +166,50 @@ func (s *Server) seal(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"sealed": n, "stats": s.E.Stats()})
 }
 
-// WALFrame is one record on the /wal stream.
-type WALFrame struct {
-	Seq  uint64          `json:"seq"`
-	Key  string          `json:"key"`
-	Line json.RawMessage `json:"line"`
-}
+// Headers on /wal responses.
+const (
+	HeaderLastSeq = "X-Last-Seq"
+	HeaderStoreID = "X-Store-Id"
+)
 
 func (s *Server) walStream(w http.ResponseWriter, r *http.Request) {
-	wl := s.E.WAL()
-	if wl == nil {
-		http.Error(w, "no WAL (read-only engine)", 400)
+	from, err := strconv.ParseUint(r.URL.Query().Get("from"), 10, 64)
+	if err != nil || from == 0 {
+		http.Error(w, "from must be a sequence number, 1 or higher", 400)
 		return
 	}
-	from, _ := strconv.ParseUint(r.URL.Query().Get("from"), 10, 64)
-	max := 10000
+	limit := 10000
 	if m := r.URL.Query().Get("max"); m != "" {
-		max, _ = strconv.Atoi(m)
+		if limit, err = strconv.Atoi(m); err != nil || limit < 1 || limit > 100000 {
+			http.Error(w, "max must be between 1 and 100000", 400)
+			return
+		}
 	}
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	w.Header().Set("X-Last-Seq", strconv.FormatUint(wl.LastSeq(), 10))
-	w.Header().Set("X-Oldest-Seq", strconv.FormatUint(wl.OldestSeq(), 10))
-	enc := json.NewEncoder(w)
-	_, err := wl.Read(from, max, func(rec wal.Record) error {
-		return enc.Encode(WALFrame{Seq: rec.Seq, Key: rec.Key, Line: json.RawMessage(rec.Line)})
+	wl := s.E.WAL()
+	w.Header().Set(HeaderStoreID, s.E.StoreID())
+	w.Header().Set(HeaderLastSeq, strconv.FormatUint(wl.LastSeq(), 10))
+	// Collected before sending, so an error can still change the status.
+	var buf []byte
+	_, err = wl.Read(from, limit, func(rec wal.Record) error {
+		buf = wal.EncodeRecord(buf, rec)
+		return nil
 	})
-	if err == wal.ErrSeqGone {
-		// headers already sent for a streaming body; signal in a trailer line
-		enc.Encode(map[string]string{"error": "sequence gone", "oldest": strconv.FormatUint(wl.OldestSeq(), 10)})
+	if errors.Is(err, wal.ErrSeqGone) {
+		http.Error(w, fmt.Sprintf("sequence %d is no longer in the log, which starts at %d", from, wl.OldestSeq()), http.StatusGone)
+		return
 	}
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Write(buf)
 }
 
-// ListenAndServe runs the server until the context is done.
+// ListenAndServe starts serving on addr and returns once it is listening.
 func (s *Server) ListenAndServe(addr string) (*http.Server, error) {
 	srv := &http.Server{Addr: addr, Handler: s, ReadHeaderTimeout: 10 * time.Second}
-	ln, err := listen(addr)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
 	}

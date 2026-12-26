@@ -124,6 +124,31 @@ type WAL struct {
 type fileInfo struct {
 	first uint64
 	path  string
+	marks []mark // a record start every markEvery bytes, ascending
+}
+
+// mark lets a reader start near the sequence it wants, so a replica that
+// follows the tail does not reread the file on every poll.
+type mark struct {
+	seq uint64
+	off int64
+}
+
+const markEvery = 1 << 20
+
+func (f *fileInfo) note(seq uint64, off int64) {
+	if n := len(f.marks); n == 0 || off-f.marks[n-1].off >= markEvery {
+		f.marks = append(f.marks, mark{seq, off})
+	}
+}
+
+// offsetFor is a position at or before the record with sequence seq.
+func (f *fileInfo) offsetFor(seq uint64) int64 {
+	i := sort.Search(len(f.marks), func(i int) bool { return f.marks[i].seq > seq })
+	if i == 0 {
+		return 0
+	}
+	return f.marks[i-1].off
 }
 
 // Open opens or creates the log in opts.Dir and recovers it.
@@ -180,7 +205,7 @@ func (w *WAL) recover() error {
 	}
 	w.files = files
 	for i, fi := range files {
-		last, goodEnd, torn, err := scanFile(fi.path)
+		last, goodEnd, torn, err := scanFile(&files[i])
 		if err != nil {
 			return err
 		}
@@ -231,8 +256,8 @@ func saveCut(path string, off int64) error {
 // scanFile returns the last good sequence, the byte offset where good records
 // end, and how many bytes were torn (0 or 1 records; anything after a bad one
 // is unreadable anyway).
-func scanFile(path string) (last uint64, goodEnd int64, torn int, err error) {
-	f, err := os.Open(path)
+func scanFile(fi *fileInfo) (last uint64, goodEnd int64, torn int, err error) {
+	f, err := os.Open(fi.path)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -248,6 +273,7 @@ func scanFile(path string) (last uint64, goodEnd int64, torn int, err error) {
 			// torn or corrupt tail
 			return last, off, 1, nil
 		}
+		fi.note(rec.Seq, off)
 		last = rec.Seq
 		off += int64(n)
 	}
@@ -372,6 +398,7 @@ func (w *WAL) Enqueue(recs []Record) ([]uint64, error) {
 		recs[i].Seq = w.nextSeq
 		seqs[i] = w.nextSeq
 		w.nextSeq++
+		w.files[len(w.files)-1].note(recs[i].Seq, w.size)
 		scratch = EncodeRecord(scratch[:0], recs[i])
 		if _, err := w.buf.Write(scratch); err != nil {
 			return nil, w.failLocked(err)
@@ -608,7 +635,7 @@ func (w *WAL) Read(from uint64, max int, fn func(Record) error) (int, error) {
 	if from == 0 {
 		from = 1
 	}
-	if len(files) == 0 {
+	if len(files) == 0 || from > limit {
 		return 0, nil
 	}
 	if from < files[0].first {
@@ -628,6 +655,10 @@ func (w *WAL) Read(from uint64, max int, fn func(Record) error) (int, error) {
 			return n, ErrSeqGone // pruned since the file list was taken
 		}
 		if err != nil {
+			return n, err
+		}
+		if _, err := f.Seek(fi.offsetFor(from), io.SeekStart); err != nil {
+			f.Close()
 			return n, err
 		}
 		r := bufio.NewReaderSize(f, 1<<20)

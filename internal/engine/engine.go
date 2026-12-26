@@ -28,6 +28,7 @@ type Config struct {
 	SegmentBytes  int64         // seal the active segment past this many bytes (compressed blocks + open rows); default 32 MiB
 	ActiveBytes   int64         // seal the oldest active segments once all of them together pass this; default 64 MiB
 	BlockRows     int           // rows per block; default 8192
+	WALFileBytes  int64         // start a new WAL file past this many bytes; default 64 MiB
 	WALRetain     int           // WAL files kept beyond what sealed segments cover; default 4
 	NoIndexes     bool          // build no dictionaries, blooms or zone maps (for measurement)
 }
@@ -104,6 +105,7 @@ type Engine struct {
 	parts    map[string]*partition
 	manifest Manifest
 	added    uint64 // last sequence whose row is in a segment
+	storeID  string
 
 	closed bool
 
@@ -134,6 +136,9 @@ func Open(cfg Config) (*Engine, error) {
 }
 
 func (e *Engine) recover() error {
+	if err := e.loadStoreID(); err != nil {
+		return err
+	}
 	if err := e.loadManifest(); err != nil {
 		return err
 	}
@@ -142,7 +147,7 @@ func (e *Engine) recover() error {
 		next = max(next, s.MaxSeq+1)
 	}
 	cfg := e.cfg
-	w, err := wal.Open(wal.Options{Dir: filepath.Join(cfg.Dir, "wal"), Policy: cfg.FsyncPolicy, Interval: cfg.FsyncInterval, NextSeq: next})
+	w, err := wal.Open(wal.Options{Dir: filepath.Join(cfg.Dir, "wal"), Policy: cfg.FsyncPolicy, Interval: cfg.FsyncInterval, NextSeq: next, FileBytes: cfg.WALFileBytes})
 	if err != nil {
 		return err
 	}
@@ -249,6 +254,43 @@ func (e *Engine) replayWAL() error {
 	})
 }
 
+// ErrGap means replicated records do not follow the ones already here.
+var ErrGap = errors.New("engine: replicated records leave a gap")
+
+// Apply stores records that already have sequence numbers, as a replica
+// does. They must continue exactly where this engine stops.
+func (e *Engine) Apply(recs []wal.Record) error {
+	if len(recs) == 0 {
+		return nil
+	}
+	e.mu.RLock()
+	next := e.added + 1
+	e.mu.RUnlock()
+	rows := make([]segment.Row, len(recs))
+	for i, rec := range recs {
+		if rec.Seq != next+uint64(i) {
+			return fmt.Errorf("%w: want sequence %d, got %d", ErrGap, next+uint64(i), rec.Seq)
+		}
+		row, err := segment.ParseLine(rec.Line, segment.ParseOptions{TSField: e.cfg.TSField, KeyField: e.cfg.KeyField, Now: func() time.Time { return time.UnixMilli(rec.TS) }})
+		if err != nil {
+			return fmt.Errorf("engine: replicated record %d: %w", rec.Seq, err)
+		}
+		rows[i] = row
+	}
+	if _, err := e.store(recs, rows); err != nil {
+		return err
+	}
+	e.sealFull()
+	return nil
+}
+
+// AppliedSeq is the last sequence this engine holds.
+func (e *Engine) AppliedSeq() uint64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.added
+}
+
 // addRow appends to a partition's active builder. Caller holds mu.
 func (e *Engine) addRow(p *partition, row segment.Row, seq uint64) {
 	if p.active == nil {
@@ -300,8 +342,16 @@ func (e *Engine) Ingest(lines [][]byte) (IngestResult, error) {
 	res.LastSeq = last
 	e.mu.Lock()
 	e.rejected += int64(res.Rejected)
-	full := e.fullLocked()
 	e.mu.Unlock()
+	e.sealFull()
+	return res, nil
+}
+
+// sealFull seals whatever has grown past the limits.
+func (e *Engine) sealFull() {
+	e.mu.RLock()
+	full := e.fullLocked()
+	e.mu.RUnlock()
 	for _, p := range full {
 		if err := e.sealPartition(p); err != nil {
 			// The lines are durable in the WAL and still served from memory,
@@ -309,7 +359,6 @@ func (e *Engine) Ingest(lines [][]byte) (IngestResult, error) {
 			fmt.Fprintf(os.Stderr, "engine: seal %s/%s: %v\n", p.key, p.hour, err)
 		}
 	}
-	return res, nil
 }
 
 // store logs the records, adds the rows to their active segments, and
