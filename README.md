@@ -60,6 +60,8 @@ go run ./cmd/plog replica --primary 127.0.0.1:8080 --dir data/replica
 
 Queries compare fields with `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN` and `CONTAINS`, joined by `AND`, `OR`, `NOT` and parentheses. Times are RFC 3339, a date, or relative, as in `ts > "now-1h"`. `go run ./cmd/plog help` lists the other commands. The HTTP endpoints are described at the top of [internal/api/server.go](internal/api/server.go).
 
+The server listens on this machine only, unless told otherwise. Put a proxy with authentication in front of it before opening it to a network. Keep `--fsync` at `always` or `interval` where a power cut must not lose lines.
+
 ## Results
 
 Skipping makes queries for exact values **19 to 125 times faster** than reading everything with the same engine, and ingest is **2.6 to 3.7 times faster than SQLite** with four indexes, in 6 to 20 times less disk space.

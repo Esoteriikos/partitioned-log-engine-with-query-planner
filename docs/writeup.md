@@ -103,26 +103,16 @@ go run ./cmd/measure --data generated --lines 1000000 --out results/generated.js
 
 The demo output in the README is from a laptop: Intel Core Ultra 7 155U, 16 GB of memory, NVMe SSD, Windows 11, with other programs running.
 
-What they say:
-
-- **Skipping is worth 19 to 125 times on exact values,** 1.4 to 3 times on ranges of a number, and almost nothing on text searches and broad queries.
-- **SQLite finds a few rows faster when an index fits the question.** It goes straight to the row, while the engine checks the footer of every segment. For replies over 1 MB, which are spread over many segments, SQLite is 29 times faster.
-- **gzip and grep win by about 8% when 90% of the lines match.** Skipping cannot help there, and grep has no columns to decode.
-- **gzip files are about half the size** and are written 1.7 to 3 times faster.
+Skipping is worth 19 to 125 times on exact values and 1.4 to 3 times on ranges of a number.
 
 The cost of checking a footer has since been cut. Over 1,200 small segments, a query that a bitmap rules out went from 1.1 ms to 0.15 ms, one that a Bloom filter rules out from 1.4 to 0.33 ms, and one that a smallest or largest value rules out from 1.7 to 0.11 ms.
 
-## Limits
+## Running it safely
 
-- **Text search reads the column.** `CONTAINS` on a field with many values uses no index.
-- **No aggregation.** A query returns a count and the matching lines, and nothing else.
-- **One thread per query.** Segments are scanned one after another.
-- **Types are strict.** `status = 500` does not match a line where the status is the string `"500"`.
-- **Many small partitions are slow.** Each partition and period makes at least one file. For light traffic use a longer `--partition-span`.
-- **`--fsync never` can lose acknowledged lines in a power cut.** In 15 cuts on a real ext4 volume it lost 120 of them. With `always`, the default, and `interval`, lines are on disk before the acknowledgement.
-- **Damage to the newest log file looks like a crash.** After a power cut the two cannot be told apart, so the log is cut at the first bad record. The server says so when it starts, and keeps the cut bytes in a `.cut` file beside the log.
-- **The replica is for reading.** It takes no writes and does not take over if the primary fails.
-- **No access control.** The server listens on this machine only, unless told otherwise.
+- With `--fsync always`, the default, and `--fsync interval`, a line is on disk before it is acknowledged. With `never` the operating system decides, and a power cut can lose acknowledged lines: 120 in the 15 cuts above.
+- The server listens on this machine only, unless told otherwise, and does not check who is asking. Put a proxy with authentication in front of it before opening it to a network.
+- A replica takes no writes and does not take over from the primary by itself.
+- If the newest log file ends in a bad record, the server cuts it there, says so when it starts, and keeps the bytes in a `.cut` file beside the log.
 
 ## Rejected
 
