@@ -15,7 +15,7 @@ It is compared with two things people use for this job, on the same lines and th
 
 **The hard problem** is a segment format that is cheap to write, cheap to skip, and correct after a crash in the middle of a write. Indexes make skipping cheap but are expensive to maintain while appending. The way out is to build them only when a segment is sealed, and to make the unsealed part durable through a write-ahead log.
 
-**Write path.** A line gets a sequence number, goes to the log and to a segment in memory, and is acknowledged after the log is fsynced. Lines are partitioned by a key and a period of time. A segment is sealed when it is full, or when all unsealed segments together hold too much, oldest first. Without the second rule a quiet partition would hold its log files on disk for ever.
+**Write path.** A line gets a sequence number, goes to the log and to a segment in memory, and is acknowledged after the log is fsynced. Lines are partitioned by a key and a period of time. One goroutine does all the sealing. It seals a segment when it is full, when all unsealed segments together hold too much, oldest first, or when its oldest row would keep log files that nothing else needs.
 
 **Segment file.** Blocks of up to 8,192 rows, each with one zstd column per field and one column of the original lines. Then a footer with the smallest and largest values, a dictionary with one bitmap per value for fields of up to 64 values, and Bloom filters for strings with more. The engine picks the index from what the field holds; nobody declares one.
 
@@ -41,7 +41,7 @@ With the fixes, all 16,332 cuts pass.
 
 A second test does the same on a real ext4 volume, which it shuts down 300 times under each policy while clients write. No line acknowledged before a shutdown was lost.
 
-That test needs care. A power cut stops the server too, but here the server lives on for a moment. An fsync that ends just after the shutdown can report success for data that is gone. Plain files written without the engine show it as well: it happened to 60 of 6,000, and to none whose fsync ended before. So the test counts what was acknowledged before the shutdown.
+That test needs care. A power cut stops the server too, but here the server lives on for a moment. An fsync that ends just after the shutdown can report success for data that is gone. Plain files written without the engine show it as well: it happened to 60 of 6,000, and to none whose fsync ended before. [upstream.md](upstream.md) describes the likely cause in the kernel. So the test counts what was acknowledged before the shutdown.
 
 Looking into this turned up a sixth fault, for a disk that fails and not for a power cut. Two threads could fsync the log at once. Linux reports a failed write to one of them and lets the other succeed, so lines could be acknowledged after they were lost. Now one fsync runs at a time, and the first failure stops the log. A test with a disk that fails once shows the difference.
 
@@ -113,6 +113,14 @@ Skipping is worth 19 to 125 times on exact values and 1.4 to 3 times on ranges o
 
 The cost of checking a footer has since been cut. Over 1,200 small segments, a query that a bitmap rules out went from 1.1 ms to 0.15 ms, one that a Bloom filter rules out from 1.4 to 0.33 ms, and one that a smallest or largest value rules out from 1.7 to 0.11 ms.
 
+## What fuzzing found
+
+Four fuzz targets run on every push and for longer every week. One stores random lines and checks that every line and value comes back, and that each query finds the same rows with indexes and without. One opens files whose checksums are right and whose contents are not. The others read random queries and random log records. A further test changes every byte of a segment file in turn, in three ways: each time an error says so, or every answer stays the same.
+
+- Opening a segment trusted its footer. A forged or buggy one could cause a panic. Now offsets, row numbers, bitmap and filter sizes are all checked first.
+- A query string with an escape the parser did not know, such as `\u0026` from a JSON library, lost its backslash without a word and asked for another string. JSON and Go escapes now work, and broken ones are refused.
+- A field name or partition key that is not valid UTF-8 could not be found after a seal or a restart, because the footer and manifest are JSON.
+
 ## What each index is worth
 
 The same lines went into five stores: one with everything, one without each kind of index in turn, and one with none. Partition pruning was turned off for a sixth. All had to give the same answers. Median time of 15 runs, in ms, for the questions where leaving something out matters most:
@@ -147,7 +155,7 @@ The costs come from 160 questions of ten kinds on both data sets. Half of them s
 
 Setting the costs on one data set and predicting the other gives a median error of 1.41 times in both directions.
 
-The first version set the costs on the expected work and not on the work done. Wrong guesses of row counts then leaked into the costs, and reading lines came out as free. The study also showed that a search for text in a field that holds only numbers read the whole column. Such segments are now skipped, which took that question from 38 ms to 0.07 ms.
+The first version set the costs on the expected work and not on the work done. Wrong guesses of row counts then leaked into the costs, and reading lines came out as free. The study also showed that a search for text in a field that holds only numbers read the whole column. Such segments are now skipped, which took that question from tens of milliseconds to under a tenth of one.
 
 Hardware: 4 threads of an AMD EPYC 9V74, commit 4103b91. All questions are in [results/cost.json](../results/cost.json), from `go run ./cmd/measure --study cost`.
 
