@@ -36,3 +36,6 @@ jobs:
           curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:19000/minio/health/live
           grep '^PLOG_S3_' .env.example >> "$GITHUB_ENV"
       - run: go test ${{ matrix.flags }} ./...
+      - name: Every system returns the same rows
+        if: runner.os == 'Linux'
+        run: go run ./cmd/measure --lines 50000 --ingest-lines 10000 --ingest-repeats 1 --rounds 1 --out /tmp/generated.json

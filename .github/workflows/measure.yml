@@ -1,0 +1,37 @@
+# Runs cmd/measure on a machine that is doing nothing else. Start it from the
+# Actions tab or with: gh workflow run measure.yml
+name: measure
+on:
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: Most lines to query
+        default: "2000000"
+      rounds:
+        description: Times each query runs on each system
+        default: "20"
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        data: [access, generated]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - if: matrix.data == 'access'
+        run: sh scripts/fetch_access_log.sh
+      - run: go run ./cmd/measure --data ${{ matrix.data }} --lines ${{ inputs.lines }} --rounds ${{ inputs.rounds }} --out results/${{ matrix.data }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.data }}
+          path: results/*.json
