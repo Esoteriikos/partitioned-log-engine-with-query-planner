@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       study:
-        description: systems, indexes or cost
+        description: systems, indexes, cost or load
         type: choice
-        options: [systems, indexes, cost]
+        options: [systems, indexes, cost, load]
         default: systems
       rounds:
         description: Times each query runs on each system
@@ -15,6 +15,21 @@ on:
 permissions:
   contents: read
 jobs:
+  load:
+    if: inputs.study == 'load'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go run ./cmd/measure --study load --out results/load.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-load
+          path: results/load.json
+
   cost:
     if: inputs.study == 'cost'
     runs-on: ubuntu-latest
@@ -36,7 +51,7 @@ jobs:
           path: results/cost.json
 
   measure:
-    if: inputs.study != 'cost'
+    if: inputs.study == 'systems' || inputs.study == 'indexes'
     strategy:
       fail-fast: false
       matrix:

@@ -7,11 +7,13 @@
 //	go run ./cmd/measure --data access    --out results/access.json
 //	go run ./cmd/measure --data generated --out results/generated.json
 //
-// Two more studies look inside the engine: what each kind of index is worth,
-// and how well the planner predicts the time a query takes.
+// More studies look inside the engine: what each kind of index is worth, how
+// well the planner predicts the time a query takes, and how many lines a
+// second a server takes before it falls behind.
 //
 //	go run ./cmd/measure --study indexes --data access --out results/indexes-access.json
 //	go run ./cmd/measure --study cost --out results/cost.json
+//	go run ./cmd/measure --study load --out results/load.json
 package main
 
 import (
@@ -170,13 +172,18 @@ func run() error {
 	repeats := flag.Int("ingest-repeats", 3, "timed ingests per system")
 	rounds := flag.Int("rounds", 20, "times each query runs on each system")
 	out := flag.String("out", "", "result file")
-	study := flag.String("study", "systems", "systems, indexes or cost")
+	study := flag.String("study", "systems", "systems, indexes, cost or load")
+	stepTime := flag.Duration("step", 20*time.Second, "time at each rate of the load study")
+	holdRate := flag.Int("hold-rate", 60000, "lines a second at the sustained rate of the load study")
+	holdTime := flag.Duration("hold", 5*time.Minute, "time at the sustained rate of the load study")
 	flag.Parse()
 	switch *study {
 	case "indexes":
 		return studyIndexes(*name, *lines, *ingestLines, *repeats, *rounds, *out)
 	case "cost":
 		return studyCost(*lines, *rounds, *out)
+	case "load":
+		return studyLoad(*holdRate, *stepTime, *holdTime, *out)
 	case "systems":
 	default:
 		return fmt.Errorf("unknown study %q", *study)
