@@ -53,6 +53,7 @@ func TestIngestQuerySealRecover(t *testing.T) {
 	if res.Rejected != 1 || res.Accepted != 1 {
 		t.Fatalf("reject: %+v", res)
 	}
+	sealed(t, e)
 	st := e.Stats()
 	if st.Segments == 0 || st.ActiveRows == 0 {
 		t.Fatalf("expected sealed and active data: %+v", st)

@@ -713,6 +713,18 @@ func (w *WAL) Read(from uint64, max int, fn func(Record) error) (int, error) {
 	return n, nil
 }
 
+// KeptFrom is the first sequence in the files Prune would leave if every
+// record were sealed. A row older than that and still unsealed keeps files
+// that nothing else needs.
+func (w *WAL) KeptFrom(retain int) uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if i := len(w.files) - 1 - retain; i > 0 {
+		return w.files[i].first
+	}
+	return 0
+}
+
 // Prune deletes files whose every record has Seq <= through, except the
 // current file and the newest `retain` files before it, which stay so a
 // replica that paused briefly can still catch up.
