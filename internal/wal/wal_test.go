@@ -21,8 +21,10 @@ func collect(t *testing.T, w *WAL, from uint64) []Record {
 }
 
 func TestAppendReplay(t *testing.T) {
+	t.Parallel()
 	for _, p := range []Policy{SyncAlways, SyncInterval, SyncNever} {
 		t.Run(p.String(), func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			w, err := Open(Options{Dir: dir, Policy: p, Interval: 5 * time.Millisecond, FileBytes: 2000})
 			if err != nil {
@@ -70,6 +72,7 @@ func TestAppendReplay(t *testing.T) {
 }
 
 func TestTornTailDropped(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w, err := Open(Options{Dir: dir, Policy: SyncNever})
 	if err != nil {
@@ -82,7 +85,7 @@ func TestTornTailDropped(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(dir, "wal-*.log"))
 	// append half a record
 	f, _ := os.OpenFile(files[0], os.O_WRONLY|os.O_APPEND, 0o644)
-	half := encodeRecord(nil, 11, "k", []byte("half written line"))
+	half := EncodeRecord(nil, Record{Seq: 11, Key: "k", Line: []byte("half written line")})
 	f.Write(half[:len(half)/2])
 	f.Close()
 	before, _ := os.Stat(files[0])
@@ -110,6 +113,7 @@ func TestTornTailDropped(t *testing.T) {
 }
 
 func TestCorruptByteDropsTail(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w, _ := Open(Options{Dir: dir, Policy: SyncNever})
 	for i := 0; i < 5; i++ {
@@ -119,7 +123,7 @@ func TestCorruptByteDropsTail(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(dir, "wal-*.log"))
 	data, _ := os.ReadFile(files[0])
 	// flip a byte in the payload of record 4 (0-based 3)
-	recLen := len(encodeRecord(nil, 1, "k", []byte("line 0")))
+	recLen := len(EncodeRecord(nil, Record{Seq: 1, Key: "k", Line: []byte("line 0")}))
 	data[3*recLen+recLen-1] ^= 0xff
 	os.WriteFile(files[0], data, 0o644)
 	w2, err := Open(Options{Dir: dir, Policy: SyncNever})
@@ -134,6 +138,7 @@ func TestCorruptByteDropsTail(t *testing.T) {
 }
 
 func TestPrune(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w, _ := Open(Options{Dir: dir, Policy: SyncNever, FileBytes: 500})
 	defer w.Close()
@@ -165,6 +170,7 @@ func TestPrune(t *testing.T) {
 }
 
 func TestConcurrentAppend(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w, _ := Open(Options{Dir: dir, Policy: SyncInterval, Interval: 2 * time.Millisecond})
 	done := make(chan bool)
@@ -190,4 +196,65 @@ func TestConcurrentAppend(t *testing.T) {
 	if len(collect(t, w2, 1)) != 1600 {
 		t.Fatal("lost records")
 	}
+}
+
+// A crash can leave a file whose first record is torn. The sequence must
+// carry on from the file name, not restart at 1.
+func TestSequenceSurvivesEmptyNewestFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "wal-00000000000000000042.log"), []byte{9, 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open(Options{Dir: dir, Policy: SyncNever})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if seq, _ := w.Append("k", []byte("x")); seq != 42 {
+		t.Fatalf("seq %d want 42", seq)
+	}
+}
+
+func TestDamageInOlderFileIsAnError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w, _ := Open(Options{Dir: dir, Policy: SyncNever, FileBytes: 200})
+	for i := 0; i < 50; i++ {
+		w.Append("k", []byte("0123456789"))
+	}
+	w.Close()
+	files, _ := filepath.Glob(filepath.Join(dir, "wal-*.log"))
+	data, _ := os.ReadFile(files[0])
+	data[len(data)-1] ^= 0xff
+	os.WriteFile(files[0], data, 0o644)
+	if w, err := Open(Options{Dir: dir, Policy: SyncNever}); err == nil {
+		w.Close()
+		t.Fatal("acknowledged records are gone and Open said nothing")
+	}
+}
+
+// A failed fsync must reach the caller. The file is closed underneath the
+// log to make the next flush fail.
+func TestFailureReachesWaiters(t *testing.T) {
+	t.Parallel()
+	w, _ := Open(Options{Dir: t.TempDir(), Policy: SyncAlways})
+	w.Append("k", []byte("ok"))
+	w.mu.Lock()
+	w.f.Close()
+	w.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { _, err := w.Append("k", []byte("lost")); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("append acknowledged a line that was never written")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("append hung after a failed fsync")
+	}
+	if _, err := w.Append("k", []byte("later")); err == nil {
+		t.Fatal("the failure must be sticky")
+	}
+	w.Close()
 }

@@ -2,7 +2,6 @@ package index
 
 import (
 	"encoding/binary"
-	"hash/fnv"
 	"math"
 )
 
@@ -17,9 +16,10 @@ type Bloom struct {
 
 // Hash64 is the hash every bloom uses, so callers can pre-hash values once.
 func Hash64(s string) uint64 {
-	h := fnv.New64a()
-	h.Write([]byte(s))
-	x := h.Sum64()
+	x := uint64(14695981039346656037) // FNV-1a
+	for i := 0; i < len(s); i++ {
+		x = (x ^ uint64(s[i])) * 1099511628211
+	}
 	// finaliser mix (splitmix64) so the two halves used by the k-hash scheme
 	// are independent enough
 	x ^= x >> 30

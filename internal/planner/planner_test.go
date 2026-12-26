@@ -3,6 +3,7 @@ package planner
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,7 +75,7 @@ func TestSegmentSkips(t *testing.T) {
 		{`msg CONTAINS "timeout"`, false, ""},
 		{`service CONTAINS "e"`, false, ""},
 		{`service CONTAINS "z"`, true, "bitmap service"},
-		{`msg = 5`, true, "msg"},
+		{`msg = 5`, true, "zone msg"},
 	}
 	for _, c := range cases {
 		p := plan(t, r, c.q)
@@ -82,22 +83,10 @@ func TestSegmentSkips(t *testing.T) {
 			t.Errorf("%s: skip=%v (%s) want %v", c.q, p.Skip.Yes, p.Skip.Reason, c.skip)
 			continue
 		}
-		if c.skip && !contains(p.Skip.Reason, c.reason) {
+		if c.skip && !strings.Contains(p.Skip.Reason, c.reason) {
 			t.Errorf("%s: reason %q want %q", c.q, p.Skip.Reason, c.reason)
 		}
 	}
-}
-
-func contains(s, sub string) bool {
-	return len(sub) == 0 || (len(s) >= len(sub) && (func() bool { return indexOf(s, sub) >= 0 })())
-}
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
 }
 
 func TestBlockSkipsAndEstimates(t *testing.T) {

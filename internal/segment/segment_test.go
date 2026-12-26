@@ -37,7 +37,7 @@ func TestParseLine(t *testing.T) {
 	if got["status"].Kind != KindInt || got["status"].I != 404 {
 		t.Fatal("status")
 	}
-	if got["latency_ms"].Kind != KindFloat || got["latency_ms"].F != 4.0 {
+	if got["latency_ms"].Kind != KindFloat || got["latency_ms"].Num() != 4 {
 		t.Fatal("latency")
 	}
 	if got["nested"].Kind != KindString || got["nested"].S != `{"a":1}` {
@@ -125,8 +125,8 @@ func TestSealAndOpen(t *testing.T) {
 		t.Fatal("reopened rows")
 	}
 	d := r.Dict("service")
-	if d == nil || d.Lookup("web").Count() != 333 || d.Lookup("nope") != nil {
-		t.Fatal("dict lookup")
+	if d == nil || len(d.Values) != 3 || d.Values[1].S != "web" || d.Bitmaps[1].Count() != 333 {
+		t.Fatalf("dict %+v", d)
 	}
 	bl := r.Bloom("request_id")
 	if bl == nil || !bl.MayContain("req-500") {
@@ -187,5 +187,38 @@ func TestTruncatedFileRejected(t *testing.T) {
 	os.WriteFile(path, data, 0o644)
 	if _, err := Open(path); err == nil {
 		t.Fatal("corrupt footer must not open")
+	}
+}
+
+func TestParseLineShapes(t *testing.T) {
+	cases := map[string]map[string]Value{
+		`{}`:                        {},
+		` { "a" : 1 , "b" : "x" } `: {"a": {Kind: KindInt, I: 1}, "b": {Kind: KindString, S: "x"}},
+		`{"a\"b":"c\\","n":null}`:   {`a"b`: {Kind: KindString, S: `c\`}, "n": {Kind: KindNull}},
+		`{"o":{"x":[1,"]}"]},"t":true,"f":false,"e":1.5e3}`: {
+			"o": {Kind: KindString, S: `{"x":[1,"]}"]}`}, "t": {Kind: KindBool, B: true}, "f": {Kind: KindBool}, "e": {Kind: KindFloat, F: 1500}},
+		`{"a":1,"a":2}`:         {"a": {Kind: KindInt, I: 2}},
+		`{"ts":"rubbish"}`:      {},
+		`{"u":"\u00e9","a":[]}`: {"u": {Kind: KindString, S: "é"}, "a": {Kind: KindString, S: "[]"}},
+	}
+	for src, want := range cases {
+		r, err := ParseLine([]byte(src), ParseOptions{})
+		if err != nil {
+			t.Errorf("%s: %v", src, err)
+			continue
+		}
+		if len(r.Fields) != len(want)+1 { // plus the timestamp
+			t.Errorf("%s: fields %+v", src, r.Fields)
+		}
+		for _, f := range r.Fields {
+			if f.Name != "ts" && f.Value != want[f.Name] {
+				t.Errorf("%s: %s = %+v want %+v", src, f.Name, f.Value, want[f.Name])
+			}
+		}
+	}
+	for _, bad := range []string{``, `[1]`, `{"a":}`, `{"a":1`, `{"a":1} x`, `null`} {
+		if _, err := ParseLine([]byte(bad), ParseOptions{}); err == nil {
+			t.Errorf("%q: want an error", bad)
+		}
 	}
 }

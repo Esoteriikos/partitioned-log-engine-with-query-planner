@@ -5,6 +5,7 @@
 package segment
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -52,8 +53,45 @@ func (v Value) Num() float64 {
 	return 0
 }
 
-// Canonical is the string form used as a dictionary key, so that the query
-// literal 500 and the stored int 500 meet in the same bitmap.
+// AppendKey appends the dictionary key for v: a type tag and the value. The
+// tag keeps the string "500" and the number 500 apart, as the query language
+// does.
+func (v Value) AppendKey(dst []byte) []byte {
+	switch v.Kind {
+	case KindString:
+		return append(append(dst, 's'), v.S...)
+	case KindInt:
+		return strconv.AppendInt(append(dst, 'i'), v.I, 10)
+	case KindFloat:
+		return strconv.AppendFloat(append(dst, 'f'), v.F, 'g', -1, 64)
+	case KindBool:
+		return strconv.AppendBool(append(dst, 'b'), v.B)
+	}
+	return dst
+}
+
+// ValueFromKey is the inverse of AppendKey.
+func ValueFromKey(k string) (Value, error) {
+	if k == "" {
+		return Value{}, errors.New("segment: empty dictionary key")
+	}
+	rest := k[1:]
+	switch k[0] {
+	case 's':
+		return Value{Kind: KindString, S: rest}, nil
+	case 'i':
+		i, err := strconv.ParseInt(rest, 10, 64)
+		return Value{Kind: KindInt, I: i}, err
+	case 'f':
+		f, err := strconv.ParseFloat(rest, 64)
+		return Value{Kind: KindFloat, F: f}, err
+	case 'b':
+		return Value{Kind: KindBool, B: rest == "true"}, nil
+	}
+	return Value{}, errors.New("segment: bad dictionary key")
+}
+
+// Canonical is the plain string form, used as the partition key.
 func (v Value) Canonical() string {
 	switch v.Kind {
 	case KindString:
@@ -114,73 +152,155 @@ func (o ParseOptions) withDefaults() ParseOptions {
 var ErrNotObject = errors.New("line is not a JSON object")
 
 // ParseLine turns one JSON line into a Row. The timestamp field is replaced
-// in Fields by its millisecond value (the raw line is kept unchanged).
-// Nested objects and arrays are stored as their JSON text.
+// in Fields by its millisecond value (the raw line is kept unchanged). A line
+// without a readable timestamp gets opts.Now. Nested objects and arrays are
+// stored as their JSON text, and the last of a repeated field wins.
 func ParseLine(line []byte, opts ParseOptions) (Row, error) {
 	opts = opts.withDefaults()
-	trimmed := strings.TrimSpace(string(line))
-	if len(trimmed) == 0 || trimmed[0] != '{' {
+	raw := bytes.TrimSpace(line)
+	if len(raw) == 0 || raw[0] != '{' {
 		return Row{}, ErrNotObject
 	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(trimmed), &m); err != nil {
-		return Row{}, err
+	if !json.Valid(raw) {
+		return Row{}, errors.New("line is not valid JSON")
 	}
-	row := Row{Raw: []byte(trimmed), Fields: make([]Field, 0, len(m))}
+	// One copy of the line backs the raw bytes, one string backs the fields.
+	src := string(raw)
+	row := Row{Raw: append([]byte(nil), raw...), Fields: make([]Field, 0, 16)}
+	p := objectScanner{s: src, i: 1}
+	for {
+		name, val, ok := p.next()
+		if !ok {
+			break
+		}
+		row.set(name, toValue(val))
+	}
 	haveTS := false
-	for name, raw := range m {
-		v := rawToValue(raw)
-		if name == opts.TSField {
-			if ms, ok := parseTS(v); ok {
-				v = Value{Kind: KindInt, I: ms}
-				row.TS = ms
-				haveTS = true
+	for i := range row.Fields {
+		f := &row.Fields[i]
+		if f.Name == opts.TSField {
+			if ms, ok := parseTS(f.Value); ok {
+				row.TS, haveTS = ms, true
 			}
 		}
-		if name == opts.KeyField {
-			row.Key = v.Canonical()
+		if f.Name == opts.KeyField {
+			row.Key = f.Value.Canonical()
 		}
-		row.Fields = append(row.Fields, Field{Name: name, Value: v})
 	}
 	if !haveTS {
 		row.TS = opts.Now().UnixMilli()
-		row.Fields = append(row.Fields, Field{Name: opts.TSField, Value: Value{Kind: KindInt, I: row.TS}})
 	}
+	row.set(opts.TSField, Value{Kind: KindInt, I: row.TS})
 	if row.Key == "" {
-		row.Key = "_"
+		row.Key = NoKey
 	}
 	return row, nil
 }
 
-func rawToValue(raw json.RawMessage) Value {
-	if len(raw) == 0 {
-		return Value{Kind: KindNull}
-	}
-	switch raw[0] {
-	case '"':
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return Value{Kind: KindString, S: string(raw)}
+// NoKey is the partition of lines whose key field is missing or empty.
+const NoKey = "_"
+
+// set adds a field or replaces an earlier one of the same name.
+func (r *Row) set(name string, v Value) {
+	for i := range r.Fields {
+		if r.Fields[i].Name == name {
+			r.Fields[i].Value = v
+			return
 		}
-		return Value{Kind: KindString, S: s}
+	}
+	r.Fields = append(r.Fields, Field{Name: name, Value: v})
+}
+
+// objectScanner walks the top level of a JSON object already known to be
+// valid, returning each name and the text of each value.
+type objectScanner struct {
+	s string
+	i int
+}
+
+func (p *objectScanner) space() {
+	for p.s[p.i] == ' ' || p.s[p.i] == '\t' || p.s[p.i] == '\n' || p.s[p.i] == '\r' || p.s[p.i] == ',' || p.s[p.i] == ':' {
+		p.i++
+	}
+}
+
+// skipString moves past the string starting at i.
+func (p *objectScanner) skipString() {
+	for p.i++; p.s[p.i] != '"'; p.i++ {
+		if p.s[p.i] == '\\' {
+			p.i++
+		}
+	}
+	p.i++
+}
+
+func (p *objectScanner) next() (name, val string, ok bool) {
+	p.space()
+	if p.s[p.i] == '}' {
+		return "", "", false
+	}
+	start := p.i
+	p.skipString()
+	name = unquote(p.s[start:p.i])
+	p.space()
+	start = p.i
+	switch p.s[p.i] {
+	case '"':
+		p.skipString()
+	case '{', '[':
+		depth := 0
+		for {
+			c := p.s[p.i]
+			if c == '"' {
+				p.skipString()
+				continue
+			}
+			p.i++
+			if c == '{' || c == '[' {
+				depth++
+			} else if c == '}' || c == ']' {
+				if depth--; depth == 0 {
+					break
+				}
+			}
+		}
+	default:
+		for c := p.s[p.i]; c != ',' && c != '}' && c > ' '; c = p.s[p.i] {
+			p.i++
+		}
+	}
+	return name, p.s[start:p.i], true
+}
+
+func unquote(q string) string {
+	if strings.IndexByte(q, '\\') < 0 {
+		return q[1 : len(q)-1]
+	}
+	var s string
+	if err := json.Unmarshal([]byte(q), &s); err != nil {
+		return q[1 : len(q)-1]
+	}
+	return s
+}
+
+func toValue(s string) Value {
+	switch s[0] {
+	case '"':
+		return Value{Kind: KindString, S: unquote(s)}
 	case 'n':
 		return Value{Kind: KindNull}
-	case 't':
-		return Value{Kind: KindBool, B: true}
-	case 'f':
-		return Value{Kind: KindBool, B: false}
+	case 't', 'f':
+		return Value{Kind: KindBool, B: s[0] == 't'}
 	case '{', '[':
-		return Value{Kind: KindString, S: string(raw)}
-	default:
-		s := string(raw)
-		if i, err := strconv.ParseInt(s, 10, 64); err == nil {
-			return Value{Kind: KindInt, I: i}
-		}
-		if f, err := strconv.ParseFloat(s, 64); err == nil {
-			return Value{Kind: KindFloat, F: f}
-		}
 		return Value{Kind: KindString, S: s}
 	}
+	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return Value{Kind: KindInt, I: i}
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return Value{Kind: KindFloat, F: f}
+	}
+	return Value{Kind: KindString, S: s} // a number outside float64
 }
 
 // parseTS accepts RFC 3339 strings and numbers in seconds, milliseconds,
@@ -299,6 +419,9 @@ func DecodeColumn(data []byte) ([]Value, error) {
 	}
 	n := int(binary.LittleEndian.Uint32(data))
 	data = data[4:]
+	if n > len(data) {
+		return nil, errShort // every value takes at least one byte
+	}
 	vals := make([]Value, n)
 	for i := 0; i < n; i++ {
 		if len(data) < 1 {
@@ -366,6 +489,9 @@ func DecodeRaw(data []byte) ([][]byte, error) {
 	}
 	n := int(binary.LittleEndian.Uint32(data))
 	data = data[4:]
+	if n > len(data) {
+		return nil, errShort
+	}
 	out := make([][]byte, n)
 	for i := 0; i < n; i++ {
 		l, m := binary.Uvarint(data)

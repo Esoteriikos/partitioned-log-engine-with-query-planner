@@ -2,7 +2,7 @@
 //
 // Each record is written as
 //
-//	len u32 | crc32 u32 | seq u64 | keylen u16 | key | line
+//	len u32 | crc32 u32 | seq u64 | ts i64 | keylen u16 | key | line
 //
 // where len counts every byte after itself and crc32 (IEEE) covers every byte
 // after the crc field. Files rotate at a size limit and are named by the
@@ -11,7 +11,12 @@
 //
 // Recovery reads each file until the first record whose length or checksum
 // is wrong and truncates the file there. A torn tail record was never
-// acknowledged, so dropping it loses nothing the caller was promised.
+// acknowledged, so dropping it loses nothing the caller was promised. The cut
+// bytes are kept next to the log in a .cut file. A bad record in any file but
+// the newest is not a torn write, and Open refuses to continue.
+//
+// A failed write or fsync is final: every later call returns the same error,
+// because the state of the file is unknown after it.
 package wal
 
 import (
@@ -72,17 +77,19 @@ type Options struct {
 	Policy    Policy
 	Interval  time.Duration // for SyncInterval; default 50ms
 	FileBytes int64         // rotate when a file passes this size; default 64 MiB
+	NextSeq   uint64        // lowest sequence to hand out, when the caller knows of later records than the log
 }
 
 // Record is one appended line with its partition key.
 type Record struct {
 	Seq  uint64
+	TS   int64 // unix milliseconds, so replay files the line under the same hour
 	Key  string
 	Line []byte
 }
 
 const (
-	headerSize = 4 + 4 + 8 + 2
+	headerSize = 4 + 4 + 8 + 8 + 2
 	maxRecord  = 64 << 20
 	filePrefix = "wal-"
 	fileSuffix = ".log"
@@ -105,6 +112,7 @@ type WAL struct {
 	written   uint64 // last seq handed to the buffer
 	synced    uint64 // last seq known durable
 	closed    bool
+	err       error      // first write or fsync failure; sticky
 	files     []fileInfo // all files, sorted by first seq, including current
 
 	wake  chan struct{}
@@ -133,6 +141,10 @@ func Open(opts Options) (*WAL, error) {
 	w.cond = sync.NewCond(&w.mu)
 	if err := w.recover(); err != nil {
 		return nil, err
+	}
+	if opts.NextSeq > w.nextSeq {
+		w.nextSeq = opts.NextSeq
+		w.written, w.synced = w.nextSeq-1, w.nextSeq-1
 	}
 	go w.syncLoop()
 	return w, nil
@@ -174,11 +186,20 @@ func (w *WAL) recover() error {
 		}
 		w.torn += torn
 		if torn > 0 {
+			if i != len(files)-1 {
+				return fmt.Errorf("wal: %s is damaged at byte %d and is not the newest file", fi.path, goodEnd)
+			}
+			if err := saveCut(fi.path, goodEnd); err != nil {
+				return err
+			}
 			if err := os.Truncate(fi.path, goodEnd); err != nil {
 				return fmt.Errorf("wal: truncate %s: %w", fi.path, err)
 			}
 		}
 		w.bytes += goodEnd
+		if fi.first > w.nextSeq {
+			w.nextSeq = fi.first // the file may hold no complete record
+		}
 		if last >= w.nextSeq {
 			w.nextSeq = last + 1
 		}
@@ -196,6 +217,15 @@ func (w *WAL) recover() error {
 	w.written = w.nextSeq - 1
 	w.synced = w.written
 	return nil
+}
+
+// saveCut copies everything after off to path.cut before it is truncated.
+func saveCut(path string, off int64) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path+".cut", data[off:], 0o644)
 }
 
 // scanFile returns the last good sequence, the byte offset where good records
@@ -247,25 +277,44 @@ func readRecord(r *bufio.Reader) (Record, int, error) {
 		return Record{}, 0, errCorrupt
 	}
 	seq := binary.LittleEndian.Uint64(body[4:12])
-	kl := int(binary.LittleEndian.Uint16(body[12:14]))
-	if 14+kl > len(body) {
+	ts := int64(binary.LittleEndian.Uint64(body[12:20]))
+	kl := int(binary.LittleEndian.Uint16(body[20:22]))
+	if 22+kl > len(body) {
 		return Record{}, 0, errCorrupt
 	}
-	key := string(body[14 : 14+kl])
-	line := body[14+kl:]
-	return Record{Seq: seq, Key: key, Line: line}, 4 + int(n), nil
+	key := string(body[22 : 22+kl])
+	line := body[22+kl:]
+	return Record{Seq: seq, TS: ts, Key: key, Line: line}, 4 + int(n), nil
 }
 
-func encodeRecord(dst []byte, seq uint64, key string, line []byte) []byte {
-	n := 4 + 8 + 2 + len(key) + len(line)
+// StreamReader decodes records written one after another with EncodeRecord,
+// which is how a replica receives them.
+type StreamReader struct{ r *bufio.Reader }
+
+// NewStreamReader reads records from r.
+func NewStreamReader(r io.Reader) *StreamReader {
+	return &StreamReader{r: bufio.NewReaderSize(r, 1<<20)}
+}
+
+// Next returns the next record, or io.EOF at a clean end.
+func (s *StreamReader) Next() (Record, error) {
+	rec, _, err := readRecord(s.r)
+	return rec, err
+}
+
+// EncodeRecord appends rec in the on-disk format to dst.
+func EncodeRecord(dst []byte, rec Record) []byte {
+	key, line := rec.Key, rec.Line
+	n := headerSize - 4 + len(key) + len(line)
 	start := len(dst)
 	dst = append(dst, make([]byte, 4+n)...)
 	b := dst[start:]
 	binary.LittleEndian.PutUint32(b[0:4], uint32(n))
-	binary.LittleEndian.PutUint64(b[8:16], seq)
-	binary.LittleEndian.PutUint16(b[16:18], uint16(len(key)))
-	copy(b[18:], key)
-	copy(b[18+len(key):], line)
+	binary.LittleEndian.PutUint64(b[8:16], rec.Seq)
+	binary.LittleEndian.PutUint64(b[16:24], uint64(rec.TS))
+	binary.LittleEndian.PutUint16(b[24:26], uint16(len(key)))
+	copy(b[26:], key)
+	copy(b[26+len(key):], line)
 	binary.LittleEndian.PutUint32(b[4:8], crc32.ChecksumIEEE(b[8:]))
 	return dst
 }
@@ -280,63 +329,97 @@ func (w *WAL) Append(key string, line []byte) (uint64, error) {
 	return seqs[0], nil
 }
 
-// AppendBatch writes several records with one lock acquisition and one wait.
-// It fills in and returns the sequence numbers.
+// AppendBatch writes several records and waits once for all of them.
 func (w *WAL) AppendBatch(recs []Record) ([]uint64, error) {
+	seqs, err := w.Enqueue(recs)
+	if err != nil || len(seqs) == 0 {
+		return nil, err
+	}
+	return seqs, w.WaitDurable(seqs[len(seqs)-1])
+}
+
+// Enqueue assigns sequence numbers and hands the records to the log without
+// waiting for them to be durable. Nothing may be acknowledged until
+// WaitDurable has returned nil for the last sequence.
+func (w *WAL) Enqueue(recs []Record) ([]uint64, error) {
 	if len(recs) == 0 {
 		return nil, nil
 	}
-	if len(recs[0].Key) > 65535 {
-		return nil, errors.New("wal: key too long")
+	for _, r := range recs {
+		if len(r.Key) > 65535 {
+			return nil, errors.New("wal: key too long")
+		}
+		if headerSize+len(r.Key)+len(r.Line) > maxRecord {
+			return nil, errors.New("wal: line too long")
+		}
 	}
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.closed {
-		w.mu.Unlock()
-		return nil, errors.New("wal: closed")
+		return nil, errClosed
+	}
+	if w.err != nil {
+		return nil, w.err
 	}
 	if w.f == nil || w.size >= w.opts.FileBytes {
 		if err := w.rotateLocked(); err != nil {
-			w.mu.Unlock()
-			return nil, err
+			return nil, w.failLocked(err)
 		}
 	}
 	seqs := make([]uint64, len(recs))
 	var scratch []byte
 	for i := range recs {
-		seq := w.nextSeq
+		recs[i].Seq = w.nextSeq
+		seqs[i] = w.nextSeq
 		w.nextSeq++
-		recs[i].Seq = seq
-		seqs[i] = seq
-		scratch = encodeRecord(scratch[:0], seq, recs[i].Key, recs[i].Line)
+		scratch = EncodeRecord(scratch[:0], recs[i])
 		if _, err := w.buf.Write(scratch); err != nil {
-			w.mu.Unlock()
-			return nil, err
+			return nil, w.failLocked(err)
 		}
 		w.size += int64(len(scratch))
 	}
-	last := seqs[len(seqs)-1]
-	w.written = last
+	w.written = seqs[len(seqs)-1]
 	switch w.opts.Policy {
 	case SyncNever:
-		// flush to the OS so a process crash keeps it
+		// hand it to the operating system so a process crash keeps it
 		if err := w.buf.Flush(); err != nil {
-			w.mu.Unlock()
-			return nil, err
+			return nil, w.failLocked(err)
 		}
-		w.synced = last
-		w.mu.Unlock()
-		return seqs, nil
+		w.synced = w.written
 	case SyncAlways:
 		select {
 		case w.wake <- struct{}{}:
 		default:
 		}
 	}
-	for w.synced < last && !w.closed {
+	return seqs, nil
+}
+
+var errClosed = errors.New("wal: closed")
+
+// failLocked records the first failure and wakes every waiter.
+func (w *WAL) failLocked(err error) error {
+	if w.err == nil {
+		w.err = fmt.Errorf("wal: log failed, reopen to continue: %w", err)
+	}
+	w.cond.Broadcast()
+	return w.err
+}
+
+// WaitDurable blocks until seq is durable under the fsync policy.
+func (w *WAL) WaitDurable(seq uint64) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for w.synced < seq && w.err == nil && !w.closed {
 		w.cond.Wait()
 	}
-	w.mu.Unlock()
-	return seqs, nil
+	if w.synced >= seq {
+		return nil
+	}
+	if w.err != nil {
+		return w.err
+	}
+	return errClosed
 }
 
 // rotateLocked finishes the current file and starts a new one. Called with
@@ -354,6 +437,8 @@ func (w *WAL) rotateLocked() error {
 		if err := w.f.Close(); err != nil {
 			return err
 		}
+		w.synced = w.written
+		w.cond.Broadcast()
 	}
 	first := w.nextSeq
 	path := filepath.Join(w.opts.Dir, fmt.Sprintf("%s%020d%s", filePrefix, first, fileSuffix))
@@ -361,6 +446,7 @@ func (w *WAL) rotateLocked() error {
 	if err != nil {
 		return err
 	}
+	SyncDir(w.opts.Dir)
 	w.f = f
 	w.buf = bufio.NewWriterSize(f, 256<<10)
 	w.size = 0
@@ -393,16 +479,28 @@ func (w *WAL) syncLoop() {
 			continue
 		}
 		target := w.written
+		if w.err != nil {
+			w.mu.Unlock()
+			continue
+		}
 		if err := w.buf.Flush(); err != nil {
+			w.failLocked(err)
 			w.mu.Unlock()
 			continue
 		}
 		f := w.f
 		w.mu.Unlock()
-		if err := f.Sync(); err != nil {
+		err := f.Sync()
+		w.mu.Lock()
+		if err != nil {
+			// a rotation or Close in the meantime synced and closed this
+			// file itself; anything else is a real failure
+			if w.f == f && !w.closed {
+				w.failLocked(err)
+			}
+			w.mu.Unlock()
 			continue
 		}
-		w.mu.Lock()
 		if target > w.synced {
 			w.synced = target
 		}
@@ -418,15 +516,27 @@ func (w *WAL) Sync() error {
 	if w.f == nil {
 		return nil
 	}
+	if w.err != nil {
+		return w.err
+	}
 	if err := w.buf.Flush(); err != nil {
-		return err
+		return w.failLocked(err)
 	}
 	if err := w.f.Sync(); err != nil {
-		return err
+		return w.failLocked(err)
 	}
 	w.synced = w.written
 	w.cond.Broadcast()
 	return nil
+}
+
+// SyncDir makes a create or rename inside dir durable. Windows has no
+// equivalent and orders the metadata itself, so errors are ignored.
+func SyncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
 }
 
 // LastSeq is the sequence of the newest acknowledged record (0 if none).
@@ -461,6 +571,9 @@ func (w *WAL) Close() error {
 		if e := w.f.Close(); e != nil && err == nil {
 			err = e
 		}
+		if err == nil && w.err == nil {
+			w.synced = w.written
+		}
 	}
 	w.cond.Broadcast()
 	select {
@@ -483,7 +596,7 @@ func (w *WAL) Replay(from uint64, fn func(Record) error) error {
 // than the oldest file still on disk.
 func (w *WAL) Read(from uint64, max int, fn func(Record) error) (int, error) {
 	w.mu.Lock()
-	if w.f != nil {
+	if w.f != nil && !w.closed {
 		if err := w.buf.Flush(); err != nil {
 			w.mu.Unlock()
 			return 0, err
@@ -511,6 +624,9 @@ func (w *WAL) Read(from uint64, max int, fn func(Record) error) (int, error) {
 	n := 0
 	for _, fi := range files[start:] {
 		f, err := os.Open(fi.path)
+		if errors.Is(err, os.ErrNotExist) {
+			return n, ErrSeqGone // pruned since the file list was taken
+		}
 		if err != nil {
 			return n, err
 		}

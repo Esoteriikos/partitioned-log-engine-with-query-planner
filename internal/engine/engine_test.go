@@ -36,6 +36,7 @@ func openTest(t *testing.T, dir string) *Engine {
 }
 
 func TestIngestQuerySealRecover(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e := openTest(t, dir)
 	total := 10000
@@ -127,6 +128,7 @@ func TestIngestQuerySealRecover(t *testing.T) {
 }
 
 func TestSealAllAndWALPrune(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e, err := Open(Config{Dir: dir, FsyncPolicy: wal.SyncNever, SegmentBytes: 1 << 30, WALRetain: 1})
 	if err != nil {

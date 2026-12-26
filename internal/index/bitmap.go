@@ -129,7 +129,8 @@ func BitmapFromBytes(data []byte) *Bitmap {
 	return b
 }
 
-// Dictionary maps the distinct values of a low-cardinality field to the
+// Dictionary maps the distinct values (as typed keys, see segment.Value.AppendKey)
+// of a low-cardinality field to the
 // bitmap of rows holding each value.
 type Dictionary struct {
 	Values  []string
@@ -145,15 +146,16 @@ func NewDictionary(capacity int) *Dictionary {
 
 // Add records that row holds value. It returns false once the dictionary
 // has exceeded its cap, at which point the caller should stop using it.
-func (d *Dictionary) Add(value string, row int) bool {
-	i, ok := d.idx[value]
+func (d *Dictionary) Add(value []byte, row int) bool {
+	i, ok := d.idx[string(value)] // no allocation for a map lookup
 	if !ok {
 		if len(d.Values) >= d.Cap {
 			return false
 		}
 		i = len(d.Values)
-		d.idx[value] = i
-		d.Values = append(d.Values, value)
+		v := string(value)
+		d.idx[v] = i
+		d.Values = append(d.Values, v)
 		d.Bitmaps = append(d.Bitmaps, NewBitmap(row+1))
 	}
 	d.Bitmaps[i].Set(row)

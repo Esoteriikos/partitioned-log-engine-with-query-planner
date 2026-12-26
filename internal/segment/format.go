@@ -10,12 +10,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/index"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
 )
 
 const (
@@ -47,7 +51,7 @@ type BlockMeta struct {
 
 // DictMeta is a serialised dictionary.
 type DictMeta struct {
-	Values  []string `json:"values"`
+	Values  [][]byte `json:"values"` // bytes, because a log value need not be valid UTF-8
 	Bitmaps [][]byte `json:"bitmaps"`
 }
 
@@ -73,6 +77,7 @@ type Meta struct {
 	Blooms    map[string][]byte      `json:"blooms"`
 	Fields    map[string]*FieldStats `json:"fields"`
 	TSField   string                 `json:"ts_field"`
+	NoIndexes bool                   `json:"no_indexes,omitempty"`
 	MinSeq    uint64                 `json:"min_seq"`
 	MaxSeq    uint64                 `json:"max_seq"`
 	Created   time.Time              `json:"created"`
@@ -114,12 +119,17 @@ type Builder struct {
 	minSeq uint64
 	maxSeq uint64
 	raw    int64
+	open   int64 // raw bytes of the open block
+	fields map[string]*fieldState
+	key    []byte // scratch for dictionary keys
+}
 
-	zones  map[string]*index.Zone
-	dicts  map[string]*index.Dictionary
-	hashes map[string][]uint64 // for fields that outgrew their dictionary
-	stats  map[string]*FieldStats
-	order  []string // field names in first-seen order
+// fieldState is what the builder knows about one field so far.
+type fieldState struct {
+	stats  FieldStats
+	zone   index.Zone
+	dict   *index.Dictionary // nil once the field has too many values
+	hashes []uint64          // of its string values, once dict is gone
 }
 
 // NewBuilder starts an empty segment.
@@ -130,13 +140,7 @@ func NewBuilder(opts Options) *Builder {
 	if opts.TSField == "" {
 		opts.TSField = "ts"
 	}
-	return &Builder{
-		opts:   opts,
-		zones:  map[string]*index.Zone{},
-		dicts:  map[string]*index.Dictionary{},
-		hashes: map[string][]uint64{},
-		stats:  map[string]*FieldStats{},
-	}
+	return &Builder{opts: opts, fields: map[string]*fieldState{}}
 }
 
 // Rows is the number of rows added so far.
@@ -144,13 +148,7 @@ func (b *Builder) Rows() int { return b.rows }
 
 // Bytes estimates the segment's size: encoded blocks plus the open block's
 // raw bytes.
-func (b *Builder) Bytes() int64 {
-	n := int64(b.buf.Len())
-	for _, r := range b.cur {
-		n += int64(len(r.Raw))
-	}
-	return n
-}
+func (b *Builder) Bytes() int64 { return int64(b.buf.Len()) + b.open }
 
 // SeqRange is the WAL sequence range the rows came from.
 func (b *Builder) SeqRange() (uint64, uint64) { return b.minSeq, b.maxSeq }
@@ -166,18 +164,9 @@ func (b *Builder) Add(r Row, seq uint64) {
 	if seq > b.maxSeq {
 		b.maxSeq = seq
 	}
-	if !b.opts.NoIndexes {
-		for _, f := range r.Fields {
-			b.observe(f.Name, f.Value, rowID)
-		}
-	} else {
-		for _, f := range r.Fields {
-			if _, ok := b.stats[f.Name]; !ok {
-				b.stats[f.Name] = &FieldStats{Distinct: -1}
-				b.order = append(b.order, f.Name)
-			}
-			b.stats[f.Name].Rows++
-		}
+	b.open += int64(len(r.Raw))
+	for _, f := range r.Fields {
+		b.observe(f.Name, f.Value, rowID)
 	}
 	b.cur = append(b.cur, r)
 	if len(b.cur) >= b.opts.BlockRows {
@@ -186,57 +175,43 @@ func (b *Builder) Add(r Row, seq uint64) {
 }
 
 func (b *Builder) observe(name string, v Value, rowID int) {
-	st, ok := b.stats[name]
-	if !ok {
-		st = &FieldStats{}
-		b.stats[name] = st
-		b.order = append(b.order, name)
-		if v.Kind != KindMissing && v.Kind != KindNull {
-			b.dicts[name] = index.NewDictionary(DictCap)
+	st := b.fields[name]
+	if st == nil {
+		st = &fieldState{}
+		if !b.opts.NoIndexes {
+			st.dict = index.NewDictionary(DictCap)
 		}
+		b.fields[strings.Clone(name)] = st
 	}
-	if v.Kind == KindMissing {
-		return
-	}
-	st.Rows++
+	st.stats.Rows++
 	if v.IsNumeric() {
-		st.Numeric++
-		z := b.zones[name]
-		if z == nil {
-			z = &index.Zone{}
-			b.zones[name] = z
-		}
-		z.Observe(v.Num())
+		st.stats.Numeric++
 	}
 	if v.Kind == KindString {
-		st.Strings++
+		st.stats.Strings++
 	}
-	if v.Kind == KindNull {
+	if b.opts.NoIndexes || v.Kind == KindNull {
 		return
 	}
-	key := v.Canonical()
-	if d, ok := b.dicts[name]; ok {
-		if d.Add(key, rowID) {
+	if v.IsNumeric() {
+		st.zone.Observe(v.Num())
+	}
+	if st.dict != nil {
+		b.key = v.AppendKey(b.key[:0])
+		if st.dict.Add(b.key, rowID) {
 			return
 		}
-		// outgrew the dictionary: switch to hashes for a bloom filter,
-		// seeding them with every value seen so far
-		delete(b.dicts, name)
-		hs := make([]uint64, 0, len(d.Values)*2)
-		for _, val := range d.Values {
-			hs = append(hs, index.Hash64(val))
+		// Too many values for bitmaps. Strings fall back to a bloom filter,
+		// which must also hold every value the dictionary had.
+		for _, k := range st.dict.Values {
+			if k[0] == 's' {
+				st.hashes = append(st.hashes, index.Hash64(k[1:]))
+			}
 		}
-		b.hashes[name] = hs
+		st.dict = nil
 	}
-	if hs, ok := b.hashes[name]; ok {
-		b.hashes[name] = append(hs, index.Hash64(key))
-		return
-	}
-	if _, ok := b.dicts[name]; !ok {
-		// first non-null value arrived after the field was seen as null only
-		d := index.NewDictionary(DictCap)
-		d.Add(key, rowID)
-		b.dicts[name] = d
+	if v.Kind == KindString {
+		st.hashes = append(st.hashes, index.Hash64(v.S))
 	}
 }
 
@@ -269,7 +244,7 @@ func (b *Builder) flushBlock() {
 				z.Observe(v.Num())
 			}
 		}
-		if z.Count > 0 {
+		if z.Count > 0 && !b.opts.NoIndexes {
 			bm.Zones[name] = z
 		}
 		enc := EncodeColumn(vals)
@@ -286,44 +261,51 @@ func (b *Builder) flushBlock() {
 	bm.Raw = ColumnMeta{Name: "_raw", Off: int64(b.buf.Len()), CLen: uint32(len(comp)), RLen: uint32(len(enc))}
 	b.buf.Write(comp)
 	b.blocks = append(b.blocks, bm)
-	b.cur = b.cur[:0:0]
+	b.cur = nil // a View may still hold the old slice
+	b.open = 0
 }
 
 func (b *Builder) meta() *Meta {
 	m := &Meta{
 		Version: version, Key: b.opts.Key, Hour: b.opts.Hour, Rows: b.rows,
 		Blocks: b.blocks, Zones: map[string]index.Zone{}, Dicts: map[string]DictMeta{},
-		Blooms: map[string][]byte{}, Fields: map[string]*FieldStats{}, TSField: b.opts.TSField,
+		Blooms: map[string][]byte{}, Fields: map[string]*FieldStats{}, TSField: b.opts.TSField, NoIndexes: b.opts.NoIndexes,
 		MinSeq: b.minSeq, MaxSeq: b.maxSeq, Created: time.Now().UTC(), DataBytes: int64(b.buf.Len()), RawBytes: b.raw,
 	}
-	for name, z := range b.zones {
-		m.Zones[name] = *z
-	}
-	for name, st := range b.stats {
-		cp := *st
-		if d, ok := b.dicts[name]; ok {
-			cp.HasDict = true
-			cp.Distinct = d.Len()
-			dm := DictMeta{Values: d.Values}
-			for _, bmp := range d.Bitmaps {
+	for name, f := range b.fields {
+		st := f.stats
+		st.Distinct = -1
+		if f.zone.Count > 0 {
+			m.Zones[name] = f.zone
+		}
+		if f.dict != nil {
+			st.HasDict = true
+			st.Distinct = f.dict.Len()
+			dm := DictMeta{Values: make([][]byte, 0, f.dict.Len())}
+			for i, bmp := range f.dict.Bitmaps {
+				dm.Values = append(dm.Values, []byte(f.dict.Values[i]))
 				dm.Bitmaps = append(dm.Bitmaps, bmp.Bytes())
 			}
 			m.Dicts[name] = dm
-		} else if hs, ok := b.hashes[name]; ok && st.Strings > 0 {
-			cp.HasBloom = true
-			cp.Distinct = -1
+		} else if len(f.hashes) > 0 {
+			st.HasBloom = true
+			hs := slices.Clone(f.hashes)
+			slices.Sort(hs)
+			hs = slices.Compact(hs) // size the filter for distinct values
 			bl := index.NewBloom(len(hs), BloomFP)
 			for _, h := range hs {
 				bl.AddHash(h)
 			}
 			m.Blooms[name] = bl.Bytes()
-		} else if !cp.HasDict {
-			cp.Distinct = -1
 		}
-		m.Fields[name] = &cp
+		m.Fields[name] = &st
 	}
 	return m
 }
+
+// Finish encodes the open block. After it, and with no further Adds, Seal
+// only reads the builder, so it can run while Views are in use.
+func (b *Builder) Finish() { b.flushBlock() }
 
 // Seal flushes the open block, writes the segment to path via a temporary
 // file, fsyncs and renames it, and returns the footer.
@@ -378,6 +360,7 @@ func (b *Builder) Seal(path string) (*Meta, error) {
 	if err := os.Rename(tmp, path); err != nil {
 		return nil, err
 	}
+	wal.SyncDir(filepath.Dir(path))
 	return m, nil
 }
 
@@ -386,25 +369,35 @@ const headerLen = 6
 
 // View returns a read-only view of what has been added so far: the encoded
 // blocks and the rows of the still-open block. Used to query the active
-// segment. The view stays valid after further Adds.
+// segment. The view stays valid after further Adds. Its Meta has no field
+// statistics or segment-wide indexes (Fields is nil), only per-block zones.
 func (b *Builder) View() (*Reader, []Row) {
 	data := b.buf.Bytes()
 	blocks := append([]BlockMeta(nil), b.blocks...)
-	m := &Meta{Version: version, Key: b.opts.Key, Hour: b.opts.Hour, Rows: b.rows - len(b.cur), Blocks: blocks, TSField: b.opts.TSField, Zones: map[string]index.Zone{}}
+	m := &Meta{Version: version, Key: b.opts.Key, Hour: b.opts.Hour, Rows: b.rows - len(b.cur), Blocks: blocks, TSField: b.opts.TSField, NoIndexes: b.opts.NoIndexes}
 	r := &Reader{meta: m, r: bytes.NewReader(data), base: 0}
 	return r, b.cur
 }
 
 // Reader reads columns of an open segment (file or memory).
 type Reader struct {
-	meta  *Meta
-	r     io.ReaderAt
-	base  int64 // offset of block data start (headerLen for files, 0 for memory)
-	f     *os.File
-	path  string
-	size  int64
-	dicts map[string]*index.Dictionary
+	meta *Meta
+	r    io.ReaderAt
+	base int64 // offset of block data start (headerLen for files, 0 for memory)
+	f    *os.File
+	path string
+	size int64
+
+	mu    sync.Mutex // guards the caches below; queries share a Reader
+	dicts map[string]*Dict
 	bloom map[string]*index.Bloom
+}
+
+// Dict is a decoded dictionary: Values[i] occurs in exactly the rows of
+// Bitmaps[i], and every non-null value of the field is listed.
+type Dict struct {
+	Values  []Value
+	Bitmaps []*index.Bitmap
 }
 
 // ErrBadSegment marks a file that failed its footer checks.
@@ -483,21 +476,28 @@ func (r *Reader) Close() error {
 }
 
 // Dict returns the dictionary for a field, or nil.
-func (r *Reader) Dict(field string) *index.Dictionary {
-	if r.dicts == nil {
-		r.dicts = map[string]*index.Dictionary{}
+func (r *Reader) Dict(field string) *Dict {
+	dm, ok := r.meta.Dicts[field]
+	if !ok {
+		return nil
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if d, ok := r.dicts[field]; ok {
 		return d
 	}
-	dm, ok := r.meta.Dicts[field]
-	if !ok {
-		r.dicts[field] = nil
-		return nil
+	d := &Dict{}
+	for i, k := range dm.Values {
+		v, err := ValueFromKey(string(k))
+		if err != nil {
+			d = nil // unreadable: scan instead of trusting it
+			break
+		}
+		d.Values = append(d.Values, v)
+		d.Bitmaps = append(d.Bitmaps, index.BitmapFromBytes(dm.Bitmaps[i]))
 	}
-	d := &index.Dictionary{Values: dm.Values, Cap: DictCap}
-	for _, bb := range dm.Bitmaps {
-		d.Bitmaps = append(d.Bitmaps, index.BitmapFromBytes(bb))
+	if r.dicts == nil {
+		r.dicts = map[string]*Dict{}
 	}
 	r.dicts[field] = d
 	return d
@@ -505,16 +505,17 @@ func (r *Reader) Dict(field string) *index.Dictionary {
 
 // Bloom returns the bloom filter for a field, or nil.
 func (r *Reader) Bloom(field string) *index.Bloom {
-	if r.bloom == nil {
-		r.bloom = map[string]*index.Bloom{}
+	bb, ok := r.meta.Blooms[field]
+	if !ok {
+		return nil
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if b, ok := r.bloom[field]; ok {
 		return b
 	}
-	bb, ok := r.meta.Blooms[field]
-	if !ok {
-		r.bloom[field] = nil
-		return nil
+	if r.bloom == nil {
+		r.bloom = map[string]*index.Bloom{}
 	}
 	b := index.BloomFromBytes(bb)
 	r.bloom[field] = b

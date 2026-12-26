@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/index"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
 )
@@ -24,10 +26,10 @@ type Config struct {
 	FsyncPolicy   wal.Policy    // default always
 	FsyncInterval time.Duration // for SyncInterval
 	SegmentBytes  int64         // seal the active segment past this many bytes (compressed blocks + open rows); default 32 MiB
+	ActiveBytes   int64         // seal the oldest active segments once all of them together pass this; default 64 MiB
 	BlockRows     int           // rows per block; default 8192
 	WALRetain     int           // WAL files kept beyond what sealed segments cover; default 4
 	NoIndexes     bool          // build no dictionaries, blooms or zone maps (for measurement)
-	ReadOnly      bool          // open without recovering or writing (snapshot of a stopped engine)
 }
 
 func (c Config) withDefaults() Config {
@@ -39,6 +41,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.SegmentBytes <= 0 {
 		c.SegmentBytes = 32 << 20
+	}
+	if c.ActiveBytes <= 0 {
+		c.ActiveBytes = 64 << 20
 	}
 	if c.BlockRows <= 0 {
 		c.BlockRows = 8192
@@ -72,7 +77,7 @@ type partition struct {
 	key, hour string
 	dir       string
 	active    *segment.Builder
-	sealing   []*segment.Builder // taken out for sealing, still queryable
+	sealing   []*segment.Builder // finished and waiting for their file, still queryable
 	sealed    []*sealedSeg
 	nextID    int
 }
@@ -87,10 +92,18 @@ type Engine struct {
 	cfg Config
 	wal *wal.WAL
 
+	lock *os.File // held for as long as the directory is open
+
+	// ingestMu makes sequence order and row order the same: it is held from
+	// taking a sequence number until the row is in its active segment. Lock
+	// order is sealMu or ingestMu first, then mu.
+	ingestMu sync.Mutex
+	sealMu   sync.Mutex // serialises seals and manifest writes
+
 	mu       sync.RWMutex
 	parts    map[string]*partition
 	manifest Manifest
-	sealMu   sync.Mutex // serialises seals and manifest writes
+	added    uint64 // last sequence whose row is in a segment
 
 	closed bool
 
@@ -108,23 +121,34 @@ func Open(cfg Config) (*Engine, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
 		return nil, err
 	}
-	e := &Engine{cfg: cfg, parts: map[string]*partition{}}
-	if err := e.loadManifest(); err != nil {
-		return nil, err
-	}
-	if cfg.ReadOnly {
-		return e, nil
-	}
-	w, err := wal.Open(wal.Options{Dir: filepath.Join(cfg.Dir, "wal"), Policy: cfg.FsyncPolicy, Interval: cfg.FsyncInterval})
+	lock, err := lockDir(cfg.Dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("engine: %s is in use by another process (query a running server with --addr): %w", cfg.Dir, err)
 	}
-	e.wal = w
-	if err := e.replayWAL(); err != nil {
-		w.Close()
+	e := &Engine{cfg: cfg, lock: lock, parts: map[string]*partition{}}
+	if err := e.recover(); err != nil {
+		e.Close()
 		return nil, err
 	}
 	return e, nil
+}
+
+func (e *Engine) recover() error {
+	if err := e.loadManifest(); err != nil {
+		return err
+	}
+	next := e.manifest.SealedThrough + 1
+	for _, s := range e.manifest.Segments {
+		next = max(next, s.MaxSeq+1)
+	}
+	cfg := e.cfg
+	w, err := wal.Open(wal.Options{Dir: filepath.Join(cfg.Dir, "wal"), Policy: cfg.FsyncPolicy, Interval: cfg.FsyncInterval, NextSeq: next})
+	if err != nil {
+		return err
+	}
+	e.wal = w
+	e.added = w.LastSeq()
+	return e.replayWAL()
 }
 
 // Config returns the effective configuration.
@@ -154,10 +178,9 @@ func (e *Engine) loadManifest() error {
 	for _, se := range m.Segments {
 		r, err := segment.Open(filepath.Join(e.cfg.Dir, filepath.FromSlash(se.Path)))
 		if err != nil {
-			// A segment that fails its checks is dropped from the manifest;
-			// if the WAL still holds its rows they come back on replay.
-			fmt.Fprintf(os.Stderr, "engine: dropping segment %s: %v\n", se.Path, err)
-			continue
+			// Its rows may be gone from the WAL already, so carrying on
+			// would serve answers with rows silently missing.
+			return fmt.Errorf("manifest lists %s: %w", se.Path, err)
 		}
 		p := e.part(se.Key, se.Hour)
 		p.sealed = append(p.sealed, &sealedSeg{entry: se, reader: r})
@@ -176,25 +199,28 @@ func (e *Engine) part(key, hour string) *partition {
 	id := e.partitionID(key, hour)
 	p, ok := e.parts[id]
 	if !ok {
-		p = &partition{key: key, hour: hour, dir: filepath.Join(e.cfg.Dir, "segments", sanitize(key), hour), nextID: 1}
+		p = &partition{key: key, hour: hour, dir: filepath.Join(e.cfg.Dir, "segments", dirName(key), hour), nextID: 1}
 		e.parts[id] = p
 	}
 	return p
 }
 
-func sanitize(s string) string {
+// dirName turns a partition key into a directory name. The hash keeps apart
+// keys that look alike to the file system: "a/b" and "a_b" after replacing
+// characters, "API" and "api" on Windows and macOS.
+func dirName(key string) string {
 	var b strings.Builder
-	for _, r := range s {
-		if r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' || r < 32 {
-			b.WriteByte('_')
-		} else {
+	for _, r := range key {
+		if b.Len() >= 48 {
+			break
+		}
+		if r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
 			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
 		}
 	}
-	if b.Len() == 0 {
-		return "_"
-	}
-	return b.String()
+	return fmt.Sprintf("%s-%08x", b.String(), uint32(index.Hash64(key)))
 }
 
 func (e *Engine) replayWAL() error {
@@ -204,11 +230,12 @@ func (e *Engine) replayWAL() error {
 		// code, but say so instead of silently losing the tail
 		return fmt.Errorf("engine: WAL starts at %d but manifest sealed through %d", e.wal.OldestSeq(), e.manifest.SealedThrough)
 	}
-	// sealed ranges per partition, to skip records already in a segment
+	// A partition takes rows in sequence order, so each sealed segment holds
+	// every row of its partition between its first and last sequence.
 	return e.wal.Replay(from, func(rec wal.Record) error {
-		row, err := segment.ParseLine(rec.Line, segment.ParseOptions{TSField: e.cfg.TSField, KeyField: e.cfg.KeyField})
+		row, err := segment.ParseLine(rec.Line, segment.ParseOptions{TSField: e.cfg.TSField, KeyField: e.cfg.KeyField, Now: func() time.Time { return time.UnixMilli(rec.TS) }})
 		if err != nil {
-			return nil // was rejected at ingest too
+			return fmt.Errorf("engine: WAL record %d: %w", rec.Seq, err)
 		}
 		p := e.part(row.Key, hourOf(row.TS))
 		for _, s := range p.sealed {
@@ -260,123 +287,162 @@ func (e *Engine) Ingest(lines [][]byte) (IngestResult, error) {
 			continue
 		}
 		rows = append(rows, row)
-		recs = append(recs, wal.Record{Key: row.Key, Line: row.Raw})
+		recs = append(recs, wal.Record{TS: row.TS, Key: row.Key, Line: row.Raw})
 	}
 	if len(rows) == 0 {
 		return res, nil
 	}
-	seqs, err := e.wal.AppendBatch(recs)
+	last, err := e.store(recs, rows)
 	if err != nil {
 		return res, err
 	}
-	var toSeal []*partition
-	e.mu.Lock()
-	for i, row := range rows {
-		p := e.part(row.Key, hourOf(row.TS))
-		e.addRow(p, row, seqs[i])
-		e.bytesIn += int64(len(row.Raw))
-		if p.active.Bytes() >= e.cfg.SegmentBytes {
-			toSeal = append(toSeal, p)
-		}
-	}
-	e.ingested += int64(len(rows))
-	e.rejected += int64(res.Rejected)
-	e.mu.Unlock()
 	res.Accepted = len(rows)
-	res.LastSeq = seqs[len(seqs)-1]
-	for _, p := range dedupe(toSeal) {
+	res.LastSeq = last
+	e.mu.Lock()
+	e.rejected += int64(res.Rejected)
+	full := e.fullLocked()
+	e.mu.Unlock()
+	for _, p := range full {
 		if err := e.sealPartition(p); err != nil {
-			return res, err
+			// The lines are durable in the WAL and still served from memory,
+			// so the caller's write stands. The next seal retries.
+			fmt.Fprintf(os.Stderr, "engine: seal %s/%s: %v\n", p.key, p.hour, err)
 		}
 	}
 	return res, nil
 }
 
-func dedupe(ps []*partition) []*partition {
-	seen := map[*partition]bool{}
-	var out []*partition
-	for _, p := range ps {
-		if !seen[p] {
-			seen[p] = true
-			out = append(out, p)
-		}
+// store logs the records, adds the rows to their active segments, and
+// returns once the log is durable. Queries can see a row slightly before its
+// writer is told it is safe.
+func (e *Engine) store(recs []wal.Record, rows []segment.Row) (uint64, error) {
+	e.ingestMu.Lock()
+	seqs, err := e.wal.Enqueue(recs)
+	if err != nil {
+		e.ingestMu.Unlock()
+		return 0, err
 	}
-	return out
+	last := seqs[len(seqs)-1]
+	e.mu.Lock()
+	for i, row := range rows {
+		e.addRow(e.part(row.Key, hourOf(row.TS)), row, seqs[i])
+		e.bytesIn += int64(len(row.Raw))
+	}
+	e.ingested += int64(len(rows))
+	e.added = last
+	e.mu.Unlock()
+	e.ingestMu.Unlock()
+	return last, e.wal.WaitDurable(last)
 }
 
-// sealPartition writes the partition's active builder to a segment file.
+// fullLocked lists the partitions to seal: any past the segment size, and,
+// when all active segments together hold too much, the ones with the oldest
+// rows until half of the limit is free. Without the second rule a quiet
+// partition would keep its rows in memory, and the WAL files behind them on
+// disk, for ever. Caller holds mu.
+func (e *Engine) fullLocked() []*partition {
+	var full, rest []*partition
+	var total int64
+	for _, p := range e.parts {
+		switch {
+		case p.active == nil && len(p.sealing) == 0:
+		case len(p.sealing) > 0 || p.active.Bytes() >= e.cfg.SegmentBytes:
+			full = append(full, p)
+		default:
+			rest = append(rest, p)
+			total += p.active.Bytes()
+		}
+	}
+	if total < e.cfg.ActiveBytes {
+		return full
+	}
+	first := func(p *partition) uint64 { lo, _ := p.active.SeqRange(); return lo }
+	sort.Slice(rest, func(i, j int) bool { return first(rest[i]) < first(rest[j]) })
+	for _, p := range rest {
+		if total < e.cfg.ActiveBytes/2 {
+			break
+		}
+		total -= p.active.Bytes()
+		full = append(full, p)
+	}
+	return full
+}
+
+// sealPartition writes the partition's active segment, and any whose earlier
+// seal failed, to segment files.
 func (e *Engine) sealPartition(p *partition) error {
 	e.sealMu.Lock()
 	defer e.sealMu.Unlock()
 
 	e.mu.Lock()
-	b := p.active
-	if b == nil || b.Rows() == 0 {
-		e.mu.Unlock()
+	if p.active != nil && p.active.Rows() > 0 {
+		p.active.Finish()
+		p.sealing = append(p.sealing, p.active)
+		p.active = nil
+	}
+	todo := slices.Clone(p.sealing)
+	e.mu.Unlock()
+	if len(todo) == 0 {
 		return nil
 	}
-	p.active = nil
-	p.sealing = append(p.sealing, b)
-	id := p.nextID
-	p.nextID++
-	e.mu.Unlock()
+	// The manifest must never name a sequence the log could still lose, or
+	// the number would be handed out twice after a power cut.
+	if err := e.wal.Sync(); err != nil {
+		return err
+	}
+	for _, b := range todo {
+		if err := e.sealBuilder(p, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	name := fmt.Sprintf("seg-%06d.seg", id)
-	path := filepath.Join(p.dir, name)
+// sealBuilder writes one finished builder. Only this function, under sealMu,
+// changes p.nextID and p.sealed.
+func (e *Engine) sealBuilder(p *partition, b *segment.Builder) error {
+	path := filepath.Join(p.dir, fmt.Sprintf("seg-%06d.seg", p.nextID))
 	m, err := b.Seal(path)
 	if err != nil {
-		e.mu.Lock()
-		// put the rows back so they are not lost from queries; they are
-		// still in the WAL either way
-		p.sealing = removeBuilder(p.sealing, b)
-		if p.active == nil {
-			p.active = b
-		}
-		e.mu.Unlock()
 		return err
 	}
 	r, err := segment.Open(path)
 	if err != nil {
 		return err
 	}
-	rel, _ := filepath.Rel(e.cfg.Dir, path)
+	rel, err := filepath.Rel(e.cfg.Dir, path)
+	if err != nil {
+		r.Close()
+		return err
+	}
 	entry := SegmentEntry{Path: filepath.ToSlash(rel), Key: p.key, Hour: p.hour, Rows: m.Rows, MinSeq: m.MinSeq, MaxSeq: m.MaxSeq, Bytes: r.Size()}
 
 	e.mu.Lock()
-	p.sealing = removeBuilder(p.sealing, b)
+	p.nextID++
+	p.sealing = slices.DeleteFunc(slices.Clone(p.sealing), func(x *segment.Builder) bool { return x == b })
 	p.sealed = append(p.sealed, &sealedSeg{entry: entry, reader: r})
 	e.manifest.Segments = append(e.manifest.Segments, entry)
 	e.manifest.SealedThrough = e.sealedThroughLocked()
 	e.manifest.Updated = time.Now().UTC()
 	snap := e.manifest
-	snap.Segments = append([]SegmentEntry(nil), e.manifest.Segments...)
+	snap.Segments = slices.Clone(e.manifest.Segments)
 	e.mu.Unlock()
 
 	if err := e.writeManifest(snap); err != nil {
 		return err
 	}
-	if _, err := e.wal.Prune(snap.SealedThrough, e.cfg.WALRetain); err != nil {
-		return err
-	}
+	// A file that cannot be deleted now, for example because a replica is
+	// reading it on Windows, stays listed and goes at the next seal.
+	e.wal.Prune(snap.SealedThrough, e.cfg.WALRetain)
 	return nil
-}
-
-func removeBuilder(bs []*segment.Builder, b *segment.Builder) []*segment.Builder {
-	out := bs[:0]
-	for _, x := range bs {
-		if x != b {
-			out = append(out, x)
-		}
-	}
-	return out
 }
 
 // sealedThroughLocked is the highest sequence below which every record is in
 // a sealed segment: one less than the oldest unsealed record, or the last
-// acknowledged sequence if nothing is unsealed. Caller holds mu.
+// sequence added if nothing is unsealed. It must not use the WAL's last
+// sequence, which can be ahead of the rows. Caller holds mu.
 func (e *Engine) sealedThroughLocked() uint64 {
-	last := e.wal.LastSeq()
-	through := last
+	through := e.added
 	for _, p := range e.parts {
 		for _, b := range append(append([]*segment.Builder(nil), p.sealing...), p.active) {
 			if b == nil || b.Rows() == 0 {
@@ -413,7 +479,11 @@ func (e *Engine) writeManifest(m Manifest) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	wal.SyncDir(e.cfg.Dir)
+	return nil
 }
 
 // Seal forces every partition's active segment to disk.
@@ -421,7 +491,7 @@ func (e *Engine) Seal() (int, error) {
 	e.mu.RLock()
 	var ps []*partition
 	for _, p := range e.parts {
-		if p.active != nil && p.active.Rows() > 0 {
+		if p.active != nil && p.active.Rows() > 0 || len(p.sealing) > 0 {
 			ps = append(ps, p)
 		}
 	}
@@ -509,6 +579,9 @@ func (e *Engine) Close() error {
 		for _, s := range p.sealed {
 			s.reader.Close()
 		}
+	}
+	if e.lock != nil {
+		e.lock.Close()
 	}
 	return err
 }
