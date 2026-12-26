@@ -8,10 +8,12 @@
 //	GET  /ready             200 when caught up (replica) or always (primary)
 //	GET  /wal?from=&max=    WAL records in the on-disk format, for replicas
 //	POST /seal              seal every active segment
+//	POST /snapshot          copy every sealed segment to object storage
 package api
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +32,9 @@ type Server struct {
 	Ready func() (bool, string) // nil means always ready
 	// ReadOnly refuses writes, for a replica.
 	ReadOnly bool
+	// Snapshot takes a snapshot and returns its description; nil if there is
+	// nowhere to put one.
+	Snapshot func(context.Context) (any, error)
 	mux      *http.ServeMux
 }
 
@@ -44,6 +49,7 @@ func New(e *engine.Engine) *Server {
 	s.mux.HandleFunc("GET /ready", s.ready)
 	s.mux.HandleFunc("GET /wal", s.walStream)
 	s.mux.HandleFunc("POST /seal", s.seal)
+	s.mux.HandleFunc("POST /snapshot", s.snapshot)
 	return s
 }
 
@@ -164,6 +170,19 @@ func (s *Server) seal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"sealed": n, "stats": s.E.Stats()})
+}
+
+func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
+	if s.Snapshot == nil {
+		writeJSON(w, 400, map[string]string{"error": "this server takes no snapshots"})
+		return
+	}
+	ix, err := s.Snapshot(r.Context())
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, ix)
 }
 
 // Headers on /wal responses.

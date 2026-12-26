@@ -477,7 +477,7 @@ func (e *Engine) sealBuilder(p *partition, b *segment.Builder) error {
 	snap.Segments = slices.Clone(e.manifest.Segments)
 	e.mu.Unlock()
 
-	if err := e.writeManifest(snap); err != nil {
+	if err := WriteManifest(e.cfg.Dir, snap); err != nil {
 		return err
 	}
 	// A file that cannot be deleted now, for example because a replica is
@@ -506,12 +506,13 @@ func (e *Engine) sealedThroughLocked() uint64 {
 	return through
 }
 
-func (e *Engine) writeManifest(m Manifest) error {
+// WriteManifest replaces the manifest in dir, atomically and durably.
+func WriteManifest(dir string, m Manifest) error {
 	data, err := json.MarshalIndent(m, "", " ")
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(e.cfg.Dir, "MANIFEST.json")
+	path := filepath.Join(dir, "MANIFEST.json")
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -531,26 +532,43 @@ func (e *Engine) writeManifest(m Manifest) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	wal.SyncDir(e.cfg.Dir)
+	wal.SyncDir(dir)
 	return nil
 }
 
-// Seal forces every partition's active segment to disk.
+// Seal forces every partition's active segment to disk and returns how many
+// partitions had one.
 func (e *Engine) Seal() (int, error) {
-	e.mu.RLock()
+	n, _, err := e.SealThrough()
+	return n, err
+}
+
+// SealThrough seals everything ingested so far and returns the sequence it
+// cut at. All partitions are cut at the same point, so the segments ending at
+// or before it hold exactly the lines up to it, even with writers running.
+func (e *Engine) SealThrough() (n int, through uint64, err error) {
+	e.ingestMu.Lock()
+	e.mu.Lock()
+	through = e.added
 	var ps []*partition
 	for _, p := range e.parts {
-		if p.active != nil && p.active.Rows() > 0 || len(p.sealing) > 0 {
+		if p.active != nil && p.active.Rows() > 0 {
+			p.active.Finish()
+			p.sealing = append(p.sealing, p.active)
+			p.active = nil
+		}
+		if len(p.sealing) > 0 {
 			ps = append(ps, p)
 		}
 	}
-	e.mu.RUnlock()
+	e.mu.Unlock()
+	e.ingestMu.Unlock()
 	for _, p := range ps {
 		if err := e.sealPartition(p); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
-	return len(ps), nil
+	return len(ps), through, nil
 }
 
 // Stats is a summary of the store.
