@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -66,6 +67,7 @@ func TestPowerLossExt4(t *testing.T) {
 			t.Cleanup(func() { exec.Command("umount", "-l", mnt).Run() })
 			var mu sync.Mutex
 			sent, acked := map[string]bool{}, map[string]bool{}
+			late, lateLost := map[string]bool{}, 0
 			lost, kept := 0, 0
 			cuts := 15
 			if n, err := strconv.Atoi(os.Getenv("PLOG_EXT4_CUTS")); err == nil {
@@ -74,6 +76,7 @@ func TestPowerLossExt4(t *testing.T) {
 			for cut := range cuts {
 				p := startProc(t, "serve", "--dir", filepath.Join(mnt, "store"), "--fsync", policy, "--segment-bytes", "6000", "--block-rows", "40", "--wal-file-bytes", "20000", "--wal-retain", "1")
 				var wg sync.WaitGroup
+				var off atomic.Bool // the power is being cut
 				for c := range 3 {
 					wg.Go(func() {
 						for b := 0; ; b++ {
@@ -96,15 +99,22 @@ func TestPowerLossExt4(t *testing.T) {
 							if err != nil || resp.StatusCode != 200 {
 								return
 							}
+							// A power cut stops the server as well, so nothing is
+							// acknowledged after it. Here the server lives on.
+							to := acked
+							if off.Load() {
+								to = late
+							}
 							mu.Lock()
 							for _, l := range lines {
-								acked[l] = true
+								to[l] = true
 							}
 							mu.Unlock()
 						}
 					})
 				}
 				time.Sleep(time.Duration(150+cut%15*70) * time.Millisecond)
+				off.Store(true)
 				if err := shutdownVolume(mnt); err != nil {
 					t.Fatalf("shut the volume down: %v", err)
 				}
@@ -130,6 +140,12 @@ func TestPowerLossExt4(t *testing.T) {
 					}
 					seen[string(l)] = true
 				}
+				for l := range late {
+					if !seen[l] {
+						lateLost++
+					}
+				}
+				clear(late)
 				gone := 0
 				for l := range acked {
 					if !seen[l] {
@@ -146,7 +162,84 @@ func TestPowerLossExt4(t *testing.T) {
 			if len(acked) == 0 && policy != "never" {
 				t.Fatal("nothing was acknowledged, so this shows nothing")
 			}
-			t.Logf("%d power cuts: %d lines sent, %d kept, %d acknowledged lines lost", cuts, len(sent), kept, lost)
+			t.Logf("%d power cuts: %d lines sent, %d kept, %d acknowledged lines lost; %d lost that were acknowledged after the cut", cuts, len(sent), kept, lost, lateLost)
 		})
 	}
+}
+
+// TestExt4ShutdownAlone does the same to plain files, without the engine: it
+// appends, fsyncs, and notes what fsync said was safe. It shows what the
+// shutdown call does to an fsync that is under way.
+func TestExt4ShutdownAlone(t *testing.T) {
+	work := os.Getenv("PLOG_EXT4_DIR")
+	if work == "" {
+		t.Skip("set PLOG_EXT4_DIR and run as root")
+	}
+	sh := func(name string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command(name, args...).CombinedOutput(); err != nil {
+			t.Fatalf("%s %v: %v %s", name, args, err, out)
+		}
+	}
+	img, mnt := filepath.Join(work, "alone.img"), filepath.Join(work, "alone")
+	if err := os.MkdirAll(mnt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sh("truncate", "-s", "256M", img)
+	sh("mkfs.ext4", "-q", "-F", img)
+	const cuts, writers = 200, 6
+	before, after := 0, 0
+	for cut := range cuts {
+		sh("mount", "-o", "loop,commit=60", img, mnt)
+		var off atomic.Bool
+		var wg sync.WaitGroup
+		var early, late [writers]int64 // the size fsync vouched for
+		name := func(w int) string { return filepath.Join(mnt, fmt.Sprintf("f%d-%d", cut, w)) }
+		for w := range writers {
+			f, err := os.Create(name(w))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wg.Go(func() {
+				defer f.Close()
+				block := []byte(strings.Repeat("x", 1500))
+				for size := int64(0); ; {
+					if _, err := f.Write(block); err != nil {
+						return
+					}
+					size += int64(len(block))
+					if f.Sync() != nil {
+						return
+					}
+					if off.Load() {
+						late[w] = size
+					} else {
+						early[w] = size
+					}
+				}
+			})
+		}
+		time.Sleep(time.Duration(20+cut%10*5) * time.Millisecond)
+		off.Store(true)
+		if err := shutdownVolume(mnt); err != nil {
+			t.Fatal(err)
+		}
+		wg.Wait()
+		sh("umount", mnt)
+		sh("mount", "-o", "loop", img, mnt)
+		for w := range writers {
+			size := int64(0)
+			if st, err := os.Stat(name(w)); err == nil {
+				size = st.Size()
+			}
+			if size < early[w] {
+				before++
+			} else if size < late[w] {
+				after++
+			}
+			os.Remove(name(w))
+		}
+		sh("umount", mnt)
+	}
+	t.Logf("%d cuts, %d files each: %d lost data fsynced before the cut, %d lost data whose fsync ended after it", cuts, writers, before, after)
 }
