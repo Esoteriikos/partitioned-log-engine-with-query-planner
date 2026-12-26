@@ -122,7 +122,11 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	limit := 100
 	if l := r.URL.Query().Get("limit"); l != "" {
-		limit, _ = strconv.Atoi(l)
+		var err error
+		if limit, err = strconv.Atoi(l); err != nil || limit < 0 {
+			writeJSON(w, 400, map[string]string{"error": "limit must be a number, 0 or higher"})
+			return
+		}
 	}
 	res, err := s.E.Query(q, engine.QueryOptions{Limit: limit, NoPushdown: r.URL.Query().Get("pushdown") == "off"})
 	if err != nil {
