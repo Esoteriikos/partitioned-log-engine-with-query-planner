@@ -30,12 +30,7 @@ func (e *Engine) loadStoreID() error {
 }
 
 func (e *Engine) writeStoreID(id string) error {
-	f, err := e.cfg.FS.OpenFile(filepath.Join(e.cfg.Dir, "STORE_ID"), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if _, err := f.Write([]byte(id + "\n")); err != nil {
+	if err := vfs.WriteFile(e.cfg.FS, filepath.Join(e.cfg.Dir, "STORE_ID"), []byte(id+"\n")); err != nil {
 		return err
 	}
 	e.storeID = id

@@ -38,9 +38,21 @@ func TestPowerLoss(t *testing.T) {
 							at = 1 + run.r.Intn(total)
 						}
 						run.life(at)
-						run.disk = run.disk.Restart(run.r, loss)
-						cuts++
-						if err := run.check(); err != nil {
+						// Half of the time only the process dies at first. What
+						// it comes back with is served, so it has to last.
+						var err error
+						if run.r.Intn(2) == 0 {
+							run.disk = run.disk.Kill()
+							if err = run.check(); err != nil {
+								err = fmt.Errorf("after the process died: %w", err)
+							}
+						}
+						if err == nil {
+							run.disk = run.disk.Restart(run.r, loss)
+							cuts++
+							err = run.check()
+						}
+						if err != nil {
 							t.Errorf("cut at change %d, life %d: %v", at, life, err)
 							failed++
 							break
@@ -113,13 +125,17 @@ func (p *powerRun) life(cut int) {
 	}
 }
 
-// check opens the store after a cut and compares it with what was sent.
+// check opens the store after a cut and compares it with what was sent. It
+// then ends as a killed process does, without closing anything.
 func (p *powerRun) check() error {
 	e, err := Open(p.config())
 	if err != nil {
 		return fmt.Errorf("does not open: %w", err)
 	}
-	defer e.Close()
+	defer func() {
+		p.disk = p.disk.Kill()
+		e.Close()
+	}()
 	if p.id != "" && e.StoreID() != p.id {
 		return fmt.Errorf("came back as another store")
 	}

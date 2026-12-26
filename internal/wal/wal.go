@@ -462,10 +462,10 @@ func (w *WAL) rotateLocked() error {
 		if err := w.buf.Flush(); err != nil {
 			return err
 		}
-		if w.opts.Policy != SyncNever {
-			if err := w.f.Sync(); err != nil {
-				return err
-			}
+		// Whatever the policy: only the newest file may end in a torn record,
+		// so the one before it has to be safe first.
+		if err := w.f.Sync(); err != nil {
+			return err
 		}
 		if err := w.f.Close(); err != nil {
 			return err

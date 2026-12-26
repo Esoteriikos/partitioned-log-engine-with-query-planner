@@ -107,6 +107,16 @@ func (d *Disk) step(do func()) error {
 	return nil
 }
 
+// Kill ends the process that uses the disk but leaves the power on: every
+// later call through d fails, and the disk it returns has all that was
+// written, still unsynced where it was.
+func (d *Disk) Kill() *Disk {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.off = true
+	return &Disk{root: d.root}
+}
+
 // Restart returns the disk as it is found when power comes back.
 func (d *Disk) Restart(r *rand.Rand, loss Loss) *Disk {
 	d.mu.Lock()
@@ -194,6 +204,9 @@ func split(name string) []string {
 }
 
 func (d *Disk) find(name string) (*inode, error) {
+	if d.off {
+		return nil, ErrPowerOff
+	}
 	n := d.root
 	for _, part := range split(name) {
 		if part == "." {
