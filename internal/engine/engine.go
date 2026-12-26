@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/index"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/parallel"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
 )
@@ -350,12 +351,13 @@ func (e *Engine) sealFull() {
 	e.mu.RLock()
 	full := e.fullLocked()
 	e.mu.RUnlock()
-	for _, p := range full {
-		if err := e.sealPartition(p); err != nil {
-			// The lines are durable in the WAL and still served from memory,
-			// so the caller's write stands. The next seal retries.
-			fmt.Fprintf(os.Stderr, "engine: seal %s/%s: %v\n", p.key, p.hour, err)
-		}
+	if len(full) == 0 {
+		return
+	}
+	if err := e.seal(full); err != nil {
+		// The lines are durable in the WAL and still served from memory, so
+		// the caller's write stands. The next seal retries.
+		fmt.Fprintf(os.Stderr, "engine: seal: %v\n", err)
 	}
 }
 
@@ -415,21 +417,23 @@ func (e *Engine) fullLocked() []*partition {
 	return full
 }
 
-// sealPartition writes the partition's active segment, and any whose earlier
-// seal failed, to segment files.
-func (e *Engine) sealPartition(p *partition) error {
+// seal writes the active segments of ps, and any whose earlier seal failed,
+// to segment files, then records them all in the manifest at once. A crash in
+// between leaves files no manifest names; their rows are still in the WAL.
+func (e *Engine) seal(ps []*partition) error {
 	e.sealMu.Lock()
 	defer e.sealMu.Unlock()
 
+	todo := make([][]*segment.Builder, len(ps))
+	waiting := false
 	e.mu.Lock()
-	if p.active != nil && p.active.Rows() > 0 {
-		p.active.Finish()
-		p.sealing = append(p.sealing, p.active)
-		p.active = nil
+	for i, p := range ps {
+		p.finishActive()
+		todo[i] = slices.Clone(p.sealing)
+		waiting = waiting || len(todo[i]) > 0
 	}
-	todo := slices.Clone(p.sealing)
 	e.mu.Unlock()
-	if len(todo) == 0 {
+	if !waiting {
 		return nil
 	}
 	// The manifest must never name a sequence the log could still lose, or
@@ -437,16 +441,45 @@ func (e *Engine) sealPartition(p *partition) error {
 	if err := e.wal.Sync(); err != nil {
 		return err
 	}
-	for _, b := range todo {
-		if err := e.sealBuilder(p, b); err != nil {
-			return err
+	// Most of the time goes to waiting for the disk, so partitions overlap.
+	err := parallel.Each(len(ps), sealWorkers, func(i int) error {
+		for _, b := range todo[i] {
+			if err := e.sealBuilder(ps[i], b); err != nil {
+				return fmt.Errorf("%s/%s: %w", ps[i].key, ps[i].hour, err)
+			}
 		}
+		return nil
+	})
+	// Whatever was written is recorded even if another partition failed.
+	e.mu.Lock()
+	e.manifest.SealedThrough = e.sealedThroughLocked()
+	e.manifest.Updated = time.Now().UTC()
+	snap := e.manifest
+	snap.Segments = slices.Clone(e.manifest.Segments)
+	e.mu.Unlock()
+	if merr := WriteManifest(e.cfg.Dir, snap); merr != nil {
+		return errors.Join(err, merr)
 	}
-	return nil
+	// A file that cannot be deleted now, for example because a replica is
+	// reading it on Windows, stays listed and goes at the next seal.
+	e.wal.Prune(snap.SealedThrough, e.cfg.WALRetain)
+	return err
 }
 
-// sealBuilder writes one finished builder. Only this function, under sealMu,
-// changes p.nextID and p.sealed.
+const sealWorkers = 4
+
+// finishActive moves the active segment to the ones waiting for their file.
+// Caller holds mu.
+func (p *partition) finishActive() {
+	if p.active != nil && p.active.Rows() > 0 {
+		p.active.Finish()
+		p.sealing = append(p.sealing, p.active)
+		p.active = nil
+	}
+}
+
+// sealBuilder writes one finished builder. Only this function, called by one
+// goroutine per partition under sealMu, changes p.nextID and p.sealed.
 func (e *Engine) sealBuilder(p *partition, b *segment.Builder) error {
 	path := filepath.Join(p.dir, fmt.Sprintf("seg-%06d.seg", p.nextID))
 	m, err := b.Seal(path)
@@ -463,24 +496,12 @@ func (e *Engine) sealBuilder(p *partition, b *segment.Builder) error {
 		return err
 	}
 	entry := SegmentEntry{Path: filepath.ToSlash(rel), Key: p.key, Hour: p.hour, Rows: m.Rows, MinSeq: m.MinSeq, MaxSeq: m.MaxSeq, Bytes: r.Size()}
-
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	p.nextID++
 	p.sealing = slices.DeleteFunc(slices.Clone(p.sealing), func(x *segment.Builder) bool { return x == b })
 	p.sealed = append(p.sealed, &sealedSeg{entry: entry, reader: r})
 	e.manifest.Segments = append(e.manifest.Segments, entry)
-	e.manifest.SealedThrough = e.sealedThroughLocked()
-	e.manifest.Updated = time.Now().UTC()
-	snap := e.manifest
-	snap.Segments = slices.Clone(e.manifest.Segments)
-	e.mu.Unlock()
-
-	if err := WriteManifest(e.cfg.Dir, snap); err != nil {
-		return err
-	}
-	// A file that cannot be deleted now, for example because a replica is
-	// reading it on Windows, stays listed and goes at the next seal.
-	e.wal.Prune(snap.SealedThrough, e.cfg.WALRetain)
 	return nil
 }
 
@@ -550,21 +571,15 @@ func (e *Engine) SealThrough() (n int, through uint64, err error) {
 	through = e.added
 	var ps []*partition
 	for _, p := range e.parts {
-		if p.active != nil && p.active.Rows() > 0 {
-			p.active.Finish()
-			p.sealing = append(p.sealing, p.active)
-			p.active = nil
-		}
+		p.finishActive()
 		if len(p.sealing) > 0 {
 			ps = append(ps, p)
 		}
 	}
 	e.mu.Unlock()
 	e.ingestMu.Unlock()
-	for _, p := range ps {
-		if err := e.sealPartition(p); err != nil {
-			return 0, 0, err
-		}
+	if err := e.seal(ps); err != nil {
+		return 0, 0, err
 	}
 	return len(ps), through, nil
 }

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/engine"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/parallel"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
 )
 
@@ -37,7 +38,10 @@ type Store interface {
 	List(ctx context.Context, prefix string) ([]string, error)
 }
 
-const indexName = "SNAPSHOT.json"
+const (
+	indexName = "SNAPSHOT.json"
+	transfers = 8 // files copied at a time
+)
 
 // File is one object of a snapshot.
 type File struct {
@@ -73,13 +77,18 @@ func Create(ctx context.Context, e *engine.Engine, s Store, prefix string) (*Ind
 		if se.MinSeq > through {
 			continue // written since
 		}
-		sum, err := upload(ctx, s, path.Join(base, se.Path), filepath.Join(e.Dir(), filepath.FromSlash(se.Path)))
-		if err != nil {
-			return nil, fmt.Errorf("snapshot: %s: %w", se.Path, err)
-		}
-		ix.Files = append(ix.Files, File{SegmentEntry: se, SHA256: sum})
+		ix.Files = append(ix.Files, File{SegmentEntry: se})
 		ix.Rows += se.Rows
 		ix.Bytes += se.Bytes
+	}
+	if err := parallel.Each(len(ix.Files), transfers, func(i int) (err error) {
+		f := &ix.Files[i]
+		if f.SHA256, err = upload(ctx, s, path.Join(base, f.Path), filepath.Join(e.Dir(), filepath.FromSlash(f.Path))); err != nil {
+			return fmt.Errorf("snapshot: %s: %w", f.Path, err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	data, err := json.MarshalIndent(ix, "", " ")
 	if err != nil {
@@ -164,10 +173,16 @@ func Restore(ctx context.Context, s Store, prefix, name, dir string) (*Index, er
 		if !strings.HasPrefix(f.Path, "segments/") || !filepath.IsLocal(filepath.FromSlash(f.Path)) {
 			return nil, fmt.Errorf("restore: refusing path %q", f.Path)
 		}
-		if err := download(ctx, s, path.Join(base, f.Path), filepath.Join(dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
-			return nil, fmt.Errorf("restore: %s: %w", f.Path, err)
-		}
 		m.Segments = append(m.Segments, f.SegmentEntry)
+	}
+	if err := parallel.Each(len(ix.Files), transfers, func(i int) error {
+		f := ix.Files[i]
+		if err := download(ctx, s, path.Join(base, f.Path), filepath.Join(dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
+			return fmt.Errorf("restore: %s: %w", f.Path, err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "STORE_ID"), []byte(ix.StoreID+"\n"), 0o644); err != nil {
 		return nil, err
