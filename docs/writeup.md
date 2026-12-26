@@ -37,7 +37,13 @@ The test runs the engine on an in-memory disk that keeps apart what was written 
 | The store did not open under `never` | A finished log file could have a torn end, which is allowed only in the newest | Fsync a finished file under every policy |
 | Lines were served and later disappeared | After a process crash, recovered lines had never been fsynced | Fsync the recovered log before serving it |
 
-With the fixes, all 16,332 cuts pass. The same check on a real ext4 volume, shut down 15 times under each policy while clients wrote, lost no acknowledged line with `always` or `interval`, and 120 with `never`.
+With the fixes, all 16,332 cuts pass.
+
+A second test does the same on a real ext4 volume, which it shuts down 300 times under each policy while clients write. No line acknowledged before a shutdown was lost.
+
+That test needs care. A power cut stops the server too, but here the server lives on for a moment. An fsync that ends just after the shutdown can report success for data that is gone. Plain files written without the engine show it as well: it happened to 60 of 6,000, and to none whose fsync ended before. So the test counts what was acknowledged before the shutdown.
+
+Looking into this turned up a sixth fault, for a disk that fails and not for a power cut. Two threads could fsync the log at once. Linux reports a failed write to one of them and lets the other succeed, so lines could be acknowledged after they were lost. Now one fsync runs at a time, and the first failure stops the log. A test with a disk that fails once shows the difference.
 
 ## Results
 
@@ -147,7 +153,7 @@ Hardware: 4 threads of an AMD EPYC 9V74, commit 4103b91. All questions are in [r
 
 ## Running it safely
 
-- With `--fsync always`, the default, and `--fsync interval`, a line is on disk before it is acknowledged. With `never` the operating system decides, and a power cut can lose acknowledged lines: 120 in the 15 cuts above.
+- With `--fsync always`, the default, and `--fsync interval`, a line is on disk before it is acknowledged. With `never` the operating system decides, and a power cut can lose the latest acknowledged lines.
 - The server listens on this machine only, unless told otherwise, and does not check who is asking. Put a proxy with authentication in front of it before opening it to a network.
 - A replica takes no writes and does not take over from the primary by itself.
 - If the newest log file ends in a bad record, the server cuts it there, says so when it starts, and keeps the bytes in a `.cut` file beside the log.
