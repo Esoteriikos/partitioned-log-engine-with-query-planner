@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -52,6 +53,7 @@ func TestPowerLossExt4(t *testing.T) {
 	}
 	for _, policy := range []string{"always", "interval", "never"} {
 		t.Run(policy, func(t *testing.T) {
+			t.Parallel()
 			img, mnt := filepath.Join(work, policy+".img"), filepath.Join(work, policy)
 			if err := os.MkdirAll(mnt, 0o755); err != nil {
 				t.Fatal(err)
@@ -65,7 +67,10 @@ func TestPowerLossExt4(t *testing.T) {
 			var mu sync.Mutex
 			sent, acked := map[string]bool{}, map[string]bool{}
 			lost, kept := 0, 0
-			const cuts = 15
+			cuts := 15
+			if n, err := strconv.Atoi(os.Getenv("PLOG_EXT4_CUTS")); err == nil {
+				cuts = n
+			}
 			for cut := range cuts {
 				p := startProc(t, "serve", "--dir", filepath.Join(mnt, "store"), "--fsync", policy, "--segment-bytes", "6000", "--block-rows", "40", "--wal-file-bytes", "20000", "--wal-retain", "1")
 				var wg sync.WaitGroup
@@ -99,7 +104,7 @@ func TestPowerLossExt4(t *testing.T) {
 						}
 					})
 				}
-				time.Sleep(time.Duration(150+cut*70) * time.Millisecond)
+				time.Sleep(time.Duration(150+cut%15*70) * time.Millisecond)
 				if err := shutdownVolume(mnt); err != nil {
 					t.Fatalf("shut the volume down: %v", err)
 				}
@@ -125,16 +130,17 @@ func TestPowerLossExt4(t *testing.T) {
 					}
 					seen[string(l)] = true
 				}
+				gone := 0
 				for l := range acked {
-					if seen[l] {
-						continue
+					if !seen[l] {
+						gone++
+						delete(acked, l)
 					}
-					if policy != "never" {
-						t.Fatalf("cut %d: lost an acknowledged line: %s", cut, l)
-					}
-					lost++
-					delete(acked, l)
 				}
+				if gone > 0 && policy != "never" {
+					t.Errorf("cut %d: %d acknowledged lines are gone\n%s", cut, gone, p.out)
+				}
+				lost += gone
 				kept = len(res.Lines)
 			}
 			if len(acked) == 0 && policy != "never" {
