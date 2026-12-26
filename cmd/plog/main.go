@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -153,6 +154,9 @@ func cmdServe(args []string, w io.Writer) error {
 	defer e.Close()
 	st := e.Stats()
 	fmt.Fprintf(w, "plog: serving %s on http://%s (fsync %s, %d segments, %d rows recovered from WAL)\n", ef.dir, *addr, st.FsyncPolicy, st.Segments, st.Recovered)
+	if st.WALTorn > 0 {
+		fmt.Fprintf(w, "plog: the log ended in an incomplete record; it was cut there and the cut bytes kept in %s\n", filepath.Join(ef.dir, "wal", "*.cut"))
+	}
 	h := api.New(e)
 	h.Snapshot = func(ctx context.Context) (any, error) {
 		s, prefix, err := s3FromEnv(ctx)
