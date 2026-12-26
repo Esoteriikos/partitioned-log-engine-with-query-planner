@@ -116,6 +116,7 @@ type WAL struct {
 	nextSeq   uint64
 	written   uint64 // last seq handed to the buffer
 	synced    uint64 // last seq known durable
+	syncing   bool   // syncLoop is in an fsync, without mu
 	closed    bool
 	err       error      // first write or fsync failure; sticky
 	files     []fileInfo // all files, sorted by first seq, including current
@@ -394,13 +395,20 @@ func (w *WAL) Enqueue(recs []Record) ([]uint64, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed {
-		return nil, errClosed
-	}
-	if w.err != nil {
-		return nil, w.err
-	}
-	if w.f == nil || w.size >= w.opts.FileBytes {
+	for {
+		if w.closed {
+			return nil, errClosed
+		}
+		if w.err != nil {
+			return nil, w.err
+		}
+		if w.f != nil && w.size < w.opts.FileBytes {
+			break
+		}
+		if w.syncing {
+			w.cond.Wait() // another writer may start the new file meanwhile
+			continue
+		}
 		if err := w.rotateLocked(); err != nil {
 			return nil, w.failLocked(err)
 		}
@@ -462,8 +470,18 @@ func (w *WAL) WaitDurable(seq uint64) error {
 	return errClosed
 }
 
+// idleLocked waits until syncLoop is not in an fsync. When a write to the disk
+// fails, Linux tells one fsync and lets others on the same file succeed, so
+// two must never overlap: the one that succeeds would vouch for lines the
+// other has just learned are lost. Called with mu held, which it may release.
+func (w *WAL) idleLocked() {
+	for w.syncing {
+		w.cond.Wait()
+	}
+}
+
 // rotateLocked finishes the current file and starts a new one. Called with
-// mu held.
+// mu held and no fsync under way.
 func (w *WAL) rotateLocked() error {
 	if w.f != nil {
 		if err := w.buf.Flush(); err != nil {
@@ -532,20 +550,15 @@ func (w *WAL) syncLoop() {
 			continue
 		}
 		f := w.f
+		w.syncing = true
 		w.mu.Unlock()
 		err := f.Sync()
 		w.mu.Lock()
+		w.syncing = false
 		if err != nil {
-			// a rotation or Close in the meantime synced and closed this
-			// file itself; anything else is a real failure
-			if w.f == f && !w.closed {
-				w.failLocked(err)
-			}
-			w.mu.Unlock()
-			continue
-		}
-		if target > w.synced {
-			w.synced = target
+			w.failLocked(err)
+		} else {
+			w.synced = max(w.synced, target)
 		}
 		w.cond.Broadcast()
 		w.mu.Unlock()
@@ -556,11 +569,12 @@ func (w *WAL) syncLoop() {
 func (w *WAL) Sync() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.f == nil {
-		return nil
-	}
+	w.idleLocked()
 	if w.err != nil {
 		return w.err
+	}
+	if w.f == nil || w.closed {
+		return nil
 	}
 	if err := w.buf.Flush(); err != nil {
 		return w.failLocked(err)
@@ -589,6 +603,7 @@ func (w *WAL) Bytes() int64 { return w.bytes }
 // Close flushes, fsyncs and closes the log.
 func (w *WAL) Close() error {
 	w.mu.Lock()
+	w.idleLocked()
 	if w.closed {
 		w.mu.Unlock()
 		return nil
@@ -608,6 +623,9 @@ func (w *WAL) Close() error {
 		if err == nil && w.err == nil {
 			w.synced = w.written
 		}
+	}
+	if err == nil {
+		err = w.err
 	}
 	w.cond.Broadcast()
 	select {
