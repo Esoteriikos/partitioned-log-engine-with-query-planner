@@ -1,0 +1,12 @@
+# S3-compatible storage for snapshots on a local machine.
+services:
+  minio:
+    # MinIO no longer publishes images that can be pulled without an account.
+    # This is Chainguard's build of the same server, pinned by digest.
+    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+    command: server /tmp/data
+    environment:
+      MINIO_ROOT_USER: plogtest
+      MINIO_ROOT_PASSWORD: plogtest-secret
+    ports:
+      - "127.0.0.1:19000:9000"

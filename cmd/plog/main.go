@@ -6,6 +6,9 @@
 //	plog explain (--addr URL | --dir DATA) -q Q  show the plan
 //	plog gen     -n N --out FILE                 write generated log lines
 //	plog replica --primary URL --dir DATA2       follow a server and serve reads
+//	plog snapshot --addr URL                     copy sealed segments to S3 (server side)
+//	plog snapshots                               list snapshots
+//	plog restore --dir NEWDIR                    build a data directory from a snapshot
 //	plog status  --addr URL                      engine counters
 //	plog seal    --addr URL                      seal active segments
 package main
@@ -31,6 +34,7 @@ import (
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/engine"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/gen"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/replica"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/snapshot"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
 )
 
@@ -47,6 +51,9 @@ func init() {
 	commands["serve"] = cmdServe
 	commands["replica"] = cmdReplica
 	commands["ingest"] = cmdIngest
+	commands["snapshot"] = cmdSnapshot
+	commands["snapshots"] = cmdSnapshots
+	commands["restore"] = cmdRestore
 	commands["query"] = cmdQuery
 	commands["explain"] = cmdExplain
 	commands["gen"] = cmdGen
@@ -91,6 +98,7 @@ type engineFlags struct {
 	dir, tsField, keyField, fsync string
 	fsyncInterval                 time.Duration
 	segmentBytes                  int64
+	walFileBytes                  int64
 	blockRows, walRetain          int
 	noIndexes                     bool
 }
@@ -103,6 +111,7 @@ func (f *engineFlags) bind(fs *flag.FlagSet) {
 	fs.DurationVar(&f.fsyncInterval, "fsync-interval", 50*time.Millisecond, "fsync period for the interval policy")
 	fs.Int64Var(&f.segmentBytes, "segment-bytes", 32<<20, "seal the active segment past this size")
 	fs.IntVar(&f.blockRows, "block-rows", 8192, "rows per block")
+	fs.Int64Var(&f.walFileBytes, "wal-file-bytes", 64<<20, "start a new WAL file past this size")
 	fs.IntVar(&f.walRetain, "wal-retain", 4, "WAL files kept beyond the sealed point, for replicas")
 	fs.BoolVar(&f.noIndexes, "no-indexes", false, "build no indexes (for measuring what they are worth)")
 }
@@ -113,7 +122,7 @@ func (f *engineFlags) config() (engine.Config, error) {
 		return engine.Config{}, err
 	}
 	return engine.Config{Dir: f.dir, TSField: f.tsField, KeyField: f.keyField, FsyncPolicy: pol, FsyncInterval: f.fsyncInterval,
-		SegmentBytes: f.segmentBytes, BlockRows: f.blockRows, WALRetain: f.walRetain, NoIndexes: f.noIndexes}, nil
+		SegmentBytes: f.segmentBytes, BlockRows: f.blockRows, WALFileBytes: f.walFileBytes, WALRetain: f.walRetain, NoIndexes: f.noIndexes}, nil
 }
 
 func (f *engineFlags) open() (*engine.Engine, error) {
@@ -139,7 +148,15 @@ func cmdServe(args []string, w io.Writer) error {
 	defer e.Close()
 	st := e.Stats()
 	fmt.Fprintf(w, "plog: serving %s on http://%s (fsync %s, %d segments, %d rows recovered from WAL)\n", ef.dir, *addr, st.FsyncPolicy, st.Segments, st.Recovered)
-	srv, err := api.New(e).ListenAndServe(*addr)
+	h := api.New(e)
+	h.Snapshot = func(ctx context.Context) (any, error) {
+		s, prefix, err := s3FromEnv(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return snapshot.Create(ctx, e, s, prefix)
+	}
+	srv, err := h.ListenAndServe(*addr)
 	if err != nil {
 		return err
 	}

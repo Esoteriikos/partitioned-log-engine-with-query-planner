@@ -29,4 +29,10 @@ jobs:
         if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
       - run: go vet ./...
+      - name: Start MinIO
+        if: runner.os == 'Linux'
+        run: |
+          docker compose up -d
+          curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:19000/minio/health/live
+          grep '^PLOG_S3_' .env.example >> "$GITHUB_ENV"
       - run: go test ${{ matrix.flags }} ./...
