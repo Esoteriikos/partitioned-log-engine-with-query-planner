@@ -383,7 +383,7 @@ func (b *Builder) View() (*Reader, []Row) {
 // Reader reads columns of an open segment (file or memory).
 type Reader struct {
 	meta   *Meta
-	fields map[string]*Field // nil for a memory view
+	fields map[string]*FieldInfo // nil for a memory view
 	r      io.ReaderAt
 	base   int64 // offset of block data start (headerLen for files, 0 for memory)
 	f      *os.File
@@ -391,10 +391,10 @@ type Reader struct {
 	size   int64
 }
 
-// Field is everything the footer says about one field, in one place, so the
+// FieldInfo is everything the footer says about one field, in one place, so the
 // planner looks a field up once per segment. The dictionary and the bloom
 // filter are decoded on first use.
-type Field struct {
+type FieldInfo struct {
 	Stats FieldStats
 	Zone  index.Zone
 
@@ -471,16 +471,16 @@ func Open(path string) (*Reader, error) {
 	if m.NoIndexes {
 		m.Without = index.All
 	}
-	r := &Reader{meta: &m, r: f, f: f, base: headerLen, path: path, size: size, fields: make(map[string]*Field, len(m.Fields))}
+	r := &Reader{meta: &m, r: f, f: f, base: headerLen, path: path, size: size, fields: make(map[string]*FieldInfo, len(m.Fields))}
 	for name, st := range m.Fields {
-		r.fields[name] = &Field{Stats: *st, Zone: m.Zones[name], dictMeta: m.Dicts[name], bloomData: m.Blooms[name]}
+		r.fields[name] = &FieldInfo{Stats: *st, Zone: m.Zones[name], dictMeta: m.Dicts[name], bloomData: m.Blooms[name]}
 	}
 	return r, nil
 }
 
 // Field returns what the footer records about a field, or nil if no row has
 // it. For a memory view it is always nil; see HasFields.
-func (r *Reader) Field(name string) *Field { return r.fields[name] }
+func (r *Reader) Field(name string) *FieldInfo { return r.fields[name] }
 
 // HasFields is false for a memory view, which records nothing about fields
 // over the whole segment.
@@ -504,7 +504,7 @@ func (r *Reader) Close() error {
 }
 
 // Dict returns the field's dictionary, or nil if it has none.
-func (f *Field) Dict() *Dict {
+func (f *FieldInfo) Dict() *Dict {
 	if f == nil || !f.Stats.HasDict {
 		return nil
 	}
@@ -524,7 +524,7 @@ func (f *Field) Dict() *Dict {
 }
 
 // Bloom returns the field's bloom filter, or nil if it has none.
-func (f *Field) Bloom() *index.Bloom {
+func (f *FieldInfo) Bloom() *index.Bloom {
 	if f == nil || !f.Stats.HasBloom {
 		return nil
 	}
