@@ -70,6 +70,9 @@ func (e *Engine) snapshot(ex query.Expr, pushdown bool) (out []target, pruned in
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if keys == nil {
+		out = make([]target, 0, len(e.order))
+	}
 	for _, p := range e.order {
 		if p.to < lo || p.from > hi || keys != nil && !slices.Contains(keys, p.key) {
 			pruned++

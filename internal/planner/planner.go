@@ -95,10 +95,6 @@ type binding struct {
 	tried   []bool
 }
 
-func (f *Filter) bind(r *segment.Reader) *binding {
-	return &binding{f: f, r: r}
-}
-
 // bitmap answers a leaf from the field's dictionary: the union of the rows of
 // every value that satisfies it. nil if the field has no dictionary.
 func (b *binding) bitmap(n *node) *index.Bitmap {
@@ -133,24 +129,18 @@ func (b *binding) bitmap(n *node) *index.Bitmap {
 	return out
 }
 
-// skipSegment reports whether no row of the segment can match n. If why is
-// not nil the reasons are appended to it.
-func (b *binding) skipSegment(n *node, why *[]string) bool {
-	return b.skip(n, why, b.leafSkipsSegment)
-}
-
-// skipBlock is skipSegment for block bi.
-func (b *binding) skipBlock(n *node, bi int, why *[]string) bool {
-	return b.skip(n, why, func(n *node, why *[]string) bool { return b.leafSkipsBlock(n, bi, why) })
-}
-
-func (b *binding) skip(n *node, why *[]string, leaf func(*node, *[]string) bool) bool {
+// skip reports whether no row of block bi, or of the whole segment if bi is
+// negative, can match n. If why is not nil the reasons are appended to it.
+func (b *binding) skip(n *node, bi int, why *[]string) bool {
 	switch n.kind {
 	case nodeLeaf:
-		return leaf(n, why)
+		if bi < 0 {
+			return b.leafSkipsSegment(n, why)
+		}
+		return b.leafSkipsBlock(n, bi, why)
 	case nodeAnd:
 		for _, k := range n.kids {
-			if b.skip(k, why, leaf) {
+			if b.skip(k, bi, why) {
 				return true
 			}
 		}
@@ -160,7 +150,7 @@ func (b *binding) skip(n *node, why *[]string, leaf func(*node, *[]string) bool)
 			before = len(*why)
 		}
 		for _, k := range n.kids {
-			if !b.skip(k, why, leaf) {
+			if !b.skip(k, bi, why) {
 				if why != nil {
 					*why = (*why)[:before]
 				}
@@ -174,13 +164,6 @@ func (b *binding) skip(n *node, why *[]string, leaf func(*node, *[]string) bool)
 	return false
 }
 
-func because(why *[]string, format string, args ...any) bool {
-	if why != nil {
-		*why = append(*why, fmt.Sprintf(format, args...))
-	}
-	return true
-}
-
 // leafSkipsSegment tries, in order: the field is absent, the bitmaps show no
 // matching value, the bloom filter rules the strings out, the zone map rules
 // the number out.
@@ -190,7 +173,10 @@ func (b *binding) leafSkipsSegment(n *node, why *[]string) bool {
 	}
 	f := b.r.Field(n.field)
 	if f == nil || f.Stats.Rows == 0 {
-		return because(why, "field %s absent", n.field)
+		if why != nil {
+			*why = append(*why, fmt.Sprintf("field %s absent", n.field))
+		}
+		return true
 	}
 	if n.null {
 		return false
@@ -201,11 +187,17 @@ func (b *binding) leafSkipsSegment(n *node, why *[]string) bool {
 				return false
 			}
 		}
-		return because(why, "bitmap %s: no matching value", n.field)
+		if why != nil {
+			*why = append(*why, fmt.Sprintf("bitmap %s: no matching value", n.field))
+		}
+		return true
 	}
 	if len(n.hashes) > 0 {
 		if bl := f.Bloom(); bl != nil && !slices.ContainsFunc(n.hashes, bl.MayContainHash) {
-			return because(why, "bloom %s: value absent", n.field)
+			if why != nil {
+				*why = append(*why, fmt.Sprintf("bloom %s: value absent", n.field))
+			}
+			return true
 		}
 	}
 	return n.zoneSkips(f.Zone, b.r.Meta().Without, why)
@@ -214,13 +206,22 @@ func (b *binding) leafSkipsSegment(n *node, why *[]string) bool {
 func (b *binding) leafSkipsBlock(n *node, bi int, why *[]string) bool {
 	bm := &b.r.Meta().Blocks[bi]
 	if !slices.ContainsFunc(bm.Columns, func(c segment.ColumnMeta) bool { return c.Name == n.field }) {
-		return because(why, "field %s absent", n.field)
+		if why != nil {
+			*why = append(*why, fmt.Sprintf("field %s absent", n.field))
+		}
+		return true
 	}
 	if n.null {
 		return false
 	}
 	if m := b.bitmap(n); m != nil {
-		return !m.AnyInRange(bm.FirstRow, bm.FirstRow+bm.Rows) && because(why, "bitmap %s: no matching value", n.field)
+		if m.AnyInRange(bm.FirstRow, bm.FirstRow+bm.Rows) {
+			return false
+		}
+		if why != nil {
+			*why = append(*why, fmt.Sprintf("bitmap %s: no matching value", n.field))
+		}
+		return true
 	}
 	return n.zoneSkips(bm.Zones[n.field], b.r.Meta().Without, why)
 }
@@ -232,10 +233,16 @@ func (n *node) zoneSkips(z index.Zone, without index.Set, why *[]string) bool {
 		return false
 	}
 	if z.Count == 0 {
-		return because(why, "zone %s: no numeric values", n.field)
+		if why != nil {
+			*why = append(*why, fmt.Sprintf("zone %s: no numeric values", n.field))
+		}
+		return true
 	}
 	if !zoneMayMatch(z, n.op, n.num) {
-		return because(why, "zone %s: [%s, %s] fails %s %s", n.field, fnum(z.Min), fnum(z.Max), n.op, n.lit.Canonical())
+		if why != nil {
+			*why = append(*why, fmt.Sprintf("zone %s: [%s, %s] fails %s %s", n.field, fnum(z.Min), fnum(z.Max), n.op, n.lit.Canonical()))
+		}
+		return true
 	}
 	return false
 }
@@ -410,20 +417,20 @@ func (f *Filter) Plan(r *segment.Reader, opts Options) SegmentPlan {
 		why = &[]string{}
 	}
 	if opts.FullScan {
-		p.b = f.bind(nil)
+		p.b = &binding{f: f}
 	} else {
-		p.b = f.bind(r)
-		if p.b.skipSegment(f.root, why) {
+		if b := (binding{f: f, r: r}); b.skip(f.root, -1, why) {
 			p.Skip = true
 			if why != nil {
 				p.Reason = strings.Join(*why, "; ")
 			}
 			return p
 		}
+		p.b = &binding{f: f, r: r}
 	}
 	for i := range m.Blocks {
 		b := &m.Blocks[i]
-		if !opts.FullScan && p.b.skipBlock(f.root, i, why) {
+		if !opts.FullScan && p.b.skip(f.root, i, why) {
 			p.BlockSkips++
 			if why != nil {
 				if p.BlockWhy == "" {
@@ -488,7 +495,7 @@ func (p *SegmentPlan) Eval(first, n int, col ColumnSource) ([]bool, error) {
 
 // EvalRows is Eval for rows that are in no segment yet.
 func (f *Filter) EvalRows(n int, col ColumnSource) ([]bool, error) {
-	return f.bind(nil).eval(f.root, 0, n, col)
+	return (&binding{f: f}).eval(f.root, 0, n, col)
 }
 
 func (b *binding) eval(nd *node, first, n int, col ColumnSource) ([]bool, error) {
