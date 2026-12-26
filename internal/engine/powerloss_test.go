@@ -66,7 +66,7 @@ type powerRun struct {
 }
 
 func (p *powerRun) config() Config {
-	return Config{Dir: "store", FS: p.disk, FsyncPolicy: p.policy, FsyncInterval: 100 * time.Microsecond,
+	return Config{Dir: ".", FS: p.disk, FsyncPolicy: p.policy, FsyncInterval: 100 * time.Microsecond,
 		SegmentBytes: 700, ActiveBytes: 1500, BlockRows: 4, WALFileBytes: 600, WALRetain: 1}
 }
 
