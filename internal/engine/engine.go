@@ -17,6 +17,7 @@ import (
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/index"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/parallel"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/vfs"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
 )
 
@@ -33,10 +34,14 @@ type Config struct {
 	BlockRows     int           // rows per block; default 8192
 	WALFileBytes  int64         // start a new WAL file past this many bytes; default 64 MiB
 	WALRetain     int           // WAL files kept beyond what sealed segments cover; default 4
+	FS            vfs.FS        // where files live; default the operating system's
 	Without       index.Set     // kinds of index not to build (for measuring what each is worth)
 }
 
 func (c Config) withDefaults() Config {
+	if c.FS == nil {
+		c.FS = vfs.OS
+	}
 	if c.TSField == "" {
 		c.TSField = "ts"
 	}
@@ -86,6 +91,7 @@ type partition struct {
 	sealing   []*segment.Builder // finished and waiting for their file, still queryable
 	sealed    []*sealedSeg
 	nextID    int
+	dirSafe   bool // dir exists and its name is durable
 }
 
 type sealedSeg struct {
@@ -126,14 +132,20 @@ type Engine struct {
 // and WAL.
 func Open(cfg Config) (*Engine, error) {
 	cfg = cfg.withDefaults()
-	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
-		return nil, err
+	e := &Engine{cfg: cfg, parts: map[string]*partition{}}
+	if cfg.FS == vfs.OS {
+		if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := vfs.OS.SyncDir(filepath.Dir(cfg.Dir)); err != nil {
+			return nil, err
+		}
+		lock, err := lockDir(cfg.Dir)
+		if err != nil {
+			return nil, fmt.Errorf("engine: %s is in use by another process (query a running server with --addr): %w", cfg.Dir, err)
+		}
+		e.lock = lock
 	}
-	lock, err := lockDir(cfg.Dir)
-	if err != nil {
-		return nil, fmt.Errorf("engine: %s is in use by another process (query a running server with --addr): %w", cfg.Dir, err)
-	}
-	e := &Engine{cfg: cfg, lock: lock, parts: map[string]*partition{}}
 	if err := e.recover(); err != nil {
 		e.Close()
 		return nil, err
@@ -148,12 +160,16 @@ func (e *Engine) recover() error {
 	if err := e.loadManifest(); err != nil {
 		return err
 	}
+	// Both files may have been renamed into place just before a crash.
+	if err := e.cfg.FS.SyncDir(e.cfg.Dir); err != nil {
+		return err
+	}
 	next := e.manifest.SealedThrough + 1
 	for _, s := range e.manifest.Segments {
 		next = max(next, s.MaxSeq+1)
 	}
 	cfg := e.cfg
-	w, err := wal.Open(wal.Options{Dir: filepath.Join(cfg.Dir, "wal"), Policy: cfg.FsyncPolicy, Interval: cfg.FsyncInterval, NextSeq: next, FileBytes: cfg.WALFileBytes})
+	w, err := wal.Open(wal.Options{FS: cfg.FS, Dir: filepath.Join(cfg.Dir, "wal"), Policy: cfg.FsyncPolicy, Interval: cfg.FsyncInterval, NextSeq: next, FileBytes: cfg.WALFileBytes})
 	if err != nil {
 		return err
 	}
@@ -171,7 +187,7 @@ func (e *Engine) WAL() *wal.WAL { return e.wal }
 func (e *Engine) partitionID(key, hour string) string { return key + "/" + hour }
 
 func (e *Engine) loadManifest() error {
-	data, err := os.ReadFile(filepath.Join(e.cfg.Dir, "MANIFEST.json"))
+	data, err := vfs.ReadFile(e.cfg.FS, filepath.Join(e.cfg.Dir, "MANIFEST.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -183,7 +199,7 @@ func (e *Engine) loadManifest() error {
 		return fmt.Errorf("manifest: %w", err)
 	}
 	for _, se := range m.Segments {
-		r, err := segment.Open(filepath.Join(e.cfg.Dir, filepath.FromSlash(se.Path)))
+		r, err := segment.OpenFS(e.cfg.FS, filepath.Join(e.cfg.Dir, filepath.FromSlash(se.Path)))
 		if err != nil {
 			// Its rows may be gone from the WAL already, so carrying on
 			// would serve answers with rows silently missing.
@@ -301,7 +317,7 @@ func (e *Engine) AppliedSeq() uint64 {
 // addRow appends to a partition's active builder. Caller holds mu.
 func (e *Engine) addRow(p *partition, row segment.Row, seq uint64) {
 	if p.active == nil {
-		p.active = segment.NewBuilder(segment.Options{Key: p.key, Hour: p.hour, TSField: e.cfg.TSField, BlockRows: e.cfg.BlockRows, Without: e.cfg.Without})
+		p.active = segment.NewBuilder(segment.Options{FS: e.cfg.FS, Key: p.key, Hour: p.hour, TSField: e.cfg.TSField, BlockRows: e.cfg.BlockRows, Without: e.cfg.Without})
 	}
 	p.active.Add(row, seq)
 }
@@ -465,7 +481,7 @@ func (e *Engine) seal(ps []*partition) error {
 	snap := e.manifest
 	snap.Segments = slices.Clone(e.manifest.Segments)
 	e.mu.Unlock()
-	if merr := WriteManifest(e.cfg.Dir, snap); merr != nil {
+	if merr := WriteManifest(e.cfg.FS, e.cfg.Dir, snap); merr != nil {
 		return errors.Join(err, merr)
 	}
 	// A file that cannot be deleted now, for example because a replica is
@@ -487,14 +503,21 @@ func (p *partition) finishActive() {
 }
 
 // sealBuilder writes one finished builder. Only this function, called by one
-// goroutine per partition under sealMu, changes p.nextID and p.sealed.
+// goroutine per partition under sealMu, changes p.nextID, p.dirSafe
+// and p.sealed.
 func (e *Engine) sealBuilder(p *partition, b *segment.Builder) error {
 	path := filepath.Join(p.dir, fmt.Sprintf("seg-%06d.seg", p.nextID))
+	if !p.dirSafe {
+		if err := vfs.MkdirAll(e.cfg.FS, e.cfg.Dir, p.dir); err != nil {
+			return err
+		}
+		p.dirSafe = true
+	}
 	m, err := b.Seal(path)
 	if err != nil {
 		return err
 	}
-	r, err := segment.Open(path)
+	r, err := segment.OpenFS(e.cfg.FS, path)
 	if err != nil {
 		return err
 	}
@@ -534,33 +557,12 @@ func (e *Engine) sealedThroughLocked() uint64 {
 }
 
 // WriteManifest replaces the manifest in dir, atomically and durably.
-func WriteManifest(dir string, m Manifest) error {
+func WriteManifest(fsys vfs.FS, dir string, m Manifest) error {
 	data, err := json.MarshalIndent(m, "", " ")
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "MANIFEST.json")
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	wal.SyncDir(dir)
-	return nil
+	return vfs.WriteFile(fsys, filepath.Join(dir, "MANIFEST.json"), data)
 }
 
 // Seal forces every partition's active segment to disk and returns how many

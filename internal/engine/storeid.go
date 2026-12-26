@@ -8,13 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/vfs"
 )
 
 // Every store has a random ID, kept in STORE_ID. Sequence numbers mean
 // nothing across stores, so a replica checks the ID before trusting them.
 
 func (e *Engine) loadStoreID() error {
-	data, err := os.ReadFile(filepath.Join(e.cfg.Dir, "STORE_ID"))
+	data, err := vfs.ReadFile(e.cfg.FS, filepath.Join(e.cfg.Dir, "STORE_ID"))
 	if err == nil && len(strings.TrimSpace(string(data))) > 0 {
 		e.storeID = strings.TrimSpace(string(data))
 		return nil
@@ -28,7 +30,7 @@ func (e *Engine) loadStoreID() error {
 }
 
 func (e *Engine) writeStoreID(id string) error {
-	if err := os.WriteFile(filepath.Join(e.cfg.Dir, "STORE_ID"), []byte(id+"\n"), 0o644); err != nil {
+	if err := vfs.WriteFile(e.cfg.FS, filepath.Join(e.cfg.Dir, "STORE_ID"), []byte(id+"\n")); err != nil {
 		return err
 	}
 	e.storeID = id

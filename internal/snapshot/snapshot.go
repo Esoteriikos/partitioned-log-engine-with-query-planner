@@ -29,6 +29,7 @@ import (
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/engine"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/parallel"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/vfs"
 )
 
 // Store is the object storage a snapshot needs.
@@ -167,6 +168,9 @@ func Restore(ctx context.Context, s Store, prefix, name, dir string) (*Index, er
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
+	if err := vfs.OS.SyncDir(filepath.Dir(filepath.Clean(dir))); err != nil {
+		return nil, err
+	}
 	m := engine.Manifest{SealedThrough: ix.Through, Updated: time.Now().UTC()}
 	for _, f := range ix.Files {
 		// the path comes from the bucket: keep it inside dir
@@ -177,17 +181,25 @@ func Restore(ctx context.Context, s Store, prefix, name, dir string) (*Index, er
 	}
 	if err := parallel.Each(len(ix.Files), transfers, func(i int) error {
 		f := ix.Files[i]
-		if err := download(ctx, s, path.Join(base, f.Path), filepath.Join(dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
+		file := filepath.Join(dir, filepath.FromSlash(f.Path))
+		err := vfs.MkdirAll(vfs.OS, dir, filepath.Dir(file))
+		if err == nil {
+			err = download(ctx, s, path.Join(base, f.Path), file, f.SHA256)
+		}
+		if err == nil {
+			err = vfs.OS.SyncDir(filepath.Dir(file))
+		}
+		if err != nil {
 			return fmt.Errorf("restore: %s: %w", f.Path, err)
 		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "STORE_ID"), []byte(ix.StoreID+"\n"), 0o644); err != nil {
+	if err := vfs.WriteFile(vfs.OS, filepath.Join(dir, "STORE_ID"), []byte(ix.StoreID+"\n")); err != nil {
 		return nil, err
 	}
-	return &ix, engine.WriteManifest(dir, m)
+	return &ix, engine.WriteManifest(vfs.OS, dir, m)
 }
 
 func download(ctx context.Context, s Store, key, file, want string) error {
@@ -196,9 +208,6 @@ func download(ctx context.Context, s Store, key, file, want string) error {
 		return err
 	}
 	defer rc.Close()
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return err
-	}
 	f, err := os.Create(file)
 	if err != nil {
 		return err
