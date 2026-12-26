@@ -15,7 +15,7 @@ It is compared with two things people use for this job, on the same lines and th
 
 **The hard problem** is a segment format that is cheap to write, cheap to skip, and correct after a crash in the middle of a write. Indexes make skipping cheap but are expensive to maintain while appending. The way out is to build them only when a segment is sealed, and to make the unsealed part durable through a write-ahead log.
 
-**Write path.** A line gets a sequence number, goes to the log and to a segment in memory, and is acknowledged after the log is fsynced. Lines are partitioned by a key and a period of time. A segment is sealed when it is full, or when all unsealed segments together hold too much, oldest first. Without the second rule a quiet partition would hold its log files on disk for ever.
+**Write path.** A line gets a sequence number, goes to the log and to a segment in memory, and is acknowledged after the log is fsynced. Lines are partitioned by a key and a period of time. One goroutine does all the sealing. It seals a segment when it is full, when all unsealed segments together hold too much, oldest first, or when its oldest row would keep log files that nothing else needs.
 
 **Segment file.** Blocks of up to 8,192 rows, each with one zstd column per field and one column of the original lines. Then a footer with the smallest and largest values, a dictionary with one bitmap per value for fields of up to 64 values, and Bloom filters for strings with more. The engine picks the index from what the field holds; nobody declares one.
 
@@ -37,11 +37,11 @@ The test runs the engine on an in-memory disk that keeps apart what was written 
 | The store did not open under `never` | A finished log file could have a torn end, which is allowed only in the newest | Fsync a finished file under every policy |
 | Lines were served and later disappeared | After a process crash, recovered lines had never been fsynced | Fsync the recovered log before serving it |
 
-With the fixes, all 16,332 cuts pass.
+With the fixes, all of its more than 16,000 cuts pass.
 
-A second test does the same on a real ext4 volume, which it shuts down 300 times under each policy while clients write. No line acknowledged before a shutdown was lost.
+A second test does the same on a real ext4 volume, which it shuts down 300 times under each policy while clients write. With `always` and `interval`, no line acknowledged before a shutdown was lost. With `never`, 10,651 of 2.4 million were, which is what that policy trades for speed.
 
-That test needs care. A power cut stops the server too, but here the server lives on for a moment. An fsync that ends just after the shutdown can report success for data that is gone. Plain files written without the engine show it as well: it happened to 60 of 6,000, and to none whose fsync ended before. So the test counts what was acknowledged before the shutdown.
+That test needs care. A power cut stops the server too, but here the server lives on for a moment. An fsync that ends just after the shutdown can report success for data that is gone. Plain files written without the engine show it as well: it happened to 60 of 6,000, and to none whose fsync ended before. [upstream.md](upstream.md) describes the likely cause in the kernel. So the test counts what was acknowledged before the shutdown.
 
 Looking into this turned up a sixth fault, for a disk that fails and not for a power cut. Two threads could fsync the log at once. Linux reports a failed write to one of them and lets the other succeed, so lines could be acknowledged after they were lost. Now one fsync runs at a time, and the first failure stops the log. A test with a disk that fails once shows the difference.
 
@@ -51,23 +51,23 @@ Looking into this turned up a sixth fault, for a disk that fails and not for a p
 
 | Query | Rows | This engine | Same, no skipping | SQLite | gzip and grep |
 |---|--:|--:|--:|--:|--:|
-| One path, one day | 1,051 | 1.5 | 192 | **1.4** | 349 |
-| Path never seen | 0 | 4.2 | 186 | **0.06** | 334 |
-| Server errors in one section | 2 | 2.7 | 149 | **0.09** | 393 |
-| Replies over 1 MB | 3,103 | 134 | 186 | **4.7** | 553 |
-| Text in path | 64,879 | **216** | 227 | 293 | 350 |
-| All successful requests | 1,701,534 | 551 | 594 | 1163 | **507** |
+| One path, one day | 1,051 | **0.69** | 195 | 1.7 | 365 |
+| Path never seen | 0 | 2.9 | 187 | **0.07** | 389 |
+| Server errors in one section | 2 | 2.0 | 139 | **0.09** | 439 |
+| Replies over 1 MB | 3,103 | 146 | 206 | **5.9** | 533 |
+| Text in path | 64,879 | **232** | 254 | 259 | 378 |
+| All successful requests | 1,701,534 | 583 | 639 | 953 | **466** |
 
 **Generated application log, 1,000,000 lines**. Query time, p95 of 20 runs, in ms:
 
 | Query | Rows | This engine | Same, no skipping | SQLite | gzip and grep |
 |---|--:|--:|--:|--:|--:|
-| One request id | 1 | 2.9 | 54.5 | **0.07** | 383 |
-| Request id never seen | 0 | 1.0 | 55.2 | **0.06** | 385 |
-| Errors of one service, one hour | 912 | **1.8** | 52.5 | 2.7 | 385 |
-| Latency over 900 ms | 13 | 15.8 | 49.4 | **0.10** | 397 |
-| Text in message | 83,195 | 248 | 246 | **217** | 411 |
-| All info lines | 476,711 | **278** | 329 | 387 | 414 |
+| One request id | 1 | 3.7 | 77.8 | **0.10** | 472 |
+| Request id never seen | 0 | 0.99 | 81.2 | **0.06** | 470 |
+| Errors of one service, one hour | 912 | **2.3** | 71.8 | 3.4 | 473 |
+| Latency over 900 ms | 13 | 20.8 | 67.8 | **0.10** | 468 |
+| Text in message | 83,195 | 321 | 324 | **242** | 501 |
+| All info lines | 476,711 | **346** | 403 | 449 | 533 |
 
 SQLite has an index suited to every question except the two text searches, and enough cache for its whole database. "No skipping" is this engine reading every block of every partition.
 
@@ -92,14 +92,14 @@ Ingest and size on disk:
 
 | System | Access log, lines/s | Generated, lines/s | Access log on disk | Generated on disk |
 |---|--:|--:|--:|--:|
-| This engine, fsync before each acknowledgement | 218,445 | 156,868 | 31.7 MiB | 69.8 MiB |
-| This engine, no fsync | 252,778 | 170,658 | same | same |
-| SQLite, fsync on each commit | 84,226 | 42,162 | 629.4 MiB | 437.6 MiB |
-| gzip | 671,235 | 271,261 | 16.5 MiB | 31.7 MiB |
+| This engine, fsync before each acknowledgement | 221,132 | 153,326 | 31.7 MiB | 69.8 MiB |
+| This engine, no fsync | 203,476 | 155,981 | same | same |
+| SQLite, fsync on each commit | 62,922 | 53,231 | 629.4 MiB | 437.6 MiB |
+| gzip | 721,454 | 239,142 | 16.5 MiB | 31.7 MiB |
 
 Uncompressed, the lines take 276.8 MiB and 234.8 MiB. Each ingest is the median of three runs over 300,000 lines, in batches of 5,000. The engine's time includes parsing the JSON and building indexes. SQLite's leaves out the parsing.
 
-All of these numbers come from commit `d05fb52` on GitHub Actions `ubuntu-latest` runners with 4 threads: an AMD EPYC 7763 for the access log and an AMD EPYC 9V74 for the generated log. The raw numbers are in [results/access.json](../results/access.json) and [results/generated.json](../results/generated.json). To repeat them, run the `measure` workflow, or these commands, which also need Python 3, gzip and grep:
+All of these numbers come from commit `331e742` on GitHub Actions `ubuntu-latest` runners with 4 threads: an INTEL(R) XEON(R) PLATINUM 8573C for the access log and an AMD EPYC 7763 64-Core Processor for the generated log. The raw numbers are in [results/access.json](../results/access.json) and [results/generated.json](../results/generated.json). To repeat them, run the `measure` workflow, or these commands, which also need Python 3, gzip and grep:
 
 ```
 sh scripts/fetch_access_log.sh
@@ -109,9 +109,19 @@ go run ./cmd/measure --data generated --lines 1000000 --out results/generated.js
 
 The demo output in the README is from a laptop: Intel Core Ultra 7 155U, 16 GB of memory, NVMe SSD, Windows 11, with other programs running.
 
-Skipping is worth 19 to 125 times on exact values and 1.4 to 3 times on ranges of a number.
+Skipping is worth 21 to 284 times on exact values and 1.4 to 3.3 times on ranges of a number.
 
-The cost of checking a footer has since been cut. Over 1,200 small segments, a query that a bitmap rules out went from 1.1 ms to 0.15 ms, one that a Bloom filter rules out from 1.4 to 0.33 ms, and one that a smallest or largest value rules out from 1.7 to 0.11 ms.
+Checking a footer used to cost more. Over 1,200 small segments, a query that a bitmap rules out went from 1.1 ms to 0.15 ms, one that a Bloom filter rules out from 1.4 to 0.33 ms, and one that a smallest or largest value rules out from 1.7 to 0.11 ms.
+
+## What fuzzing found
+
+Four fuzz targets run on every push and for longer every week. One stores random lines and checks that every line and value comes back, and that each query finds the same rows with indexes and without. One opens files whose checksums are right and whose contents are not. The others read random queries and random log records. A further test changes every byte of a segment file in turn, in three ways: each time an error says so, or every answer stays the same.
+
+- Opening a segment trusted its footer. A forged or buggy one could cause a panic. Now offsets, row numbers, bitmap and filter sizes are all checked first.
+- A query string with an escape the parser did not know, such as `\u0026` from a JSON library, lost its backslash without a word and asked for another string. JSON and Go escapes now work, and broken ones are refused.
+- A field name or partition key that is not valid UTF-8 could not be found after a seal or a restart, because the footer and manifest are JSON.
+
+Since those fixes, 20 minutes on each target made 62 million tries without a failure.
 
 ## What each index is worth
 
@@ -143,17 +153,47 @@ The costs come from 160 questions of ten kinds on both data sets. Half of them s
 |---|--:|--:|--:|--:|
 | Compressed bytes to read | 1.55 times | 2.86 times | 64% | 89% |
 | Work expected from the footers | 1.16 times | 1.99 times | 91% | 95% |
-| Work the query really did | 1.08 times | 1.30 times | 99% | |
+| Work the query really did | 1.08 times | 1.30 times | 99% | 97% |
 
 Setting the costs on one data set and predicting the other gives a median error of 1.41 times in both directions.
 
-The first version set the costs on the expected work and not on the work done. Wrong guesses of row counts then leaked into the costs, and reading lines came out as free. The study also showed that a search for text in a field that holds only numbers read the whole column. Such segments are now skipped, which took that question from 38 ms to 0.07 ms.
+The first version set the costs on the expected work and not on the work done. Wrong guesses of row counts then leaked into the costs, and reading lines came out as free. The study also showed that a search for text in a field that holds only numbers read the whole column. Such segments are now skipped, which took that question from tens of milliseconds to under a tenth of one.
 
 Hardware: 4 threads of an AMD EPYC 9V74, commit 4103b91. All questions are in [results/cost.json](../results/cost.json), from `go run ./cmd/measure --study cost`.
 
+## How much a server takes
+
+A server with `--fsync always`, its replica and the client share one machine with 4 threads. The client sends 500 lines per request on a fixed schedule, so a request that has to wait counts its wait. Five queries a second run beside it. First one rate for five minutes, then rising rates for 20 seconds each:
+
+| Lines offered per second | For | Acknowledged per second | Ack, median ms | Ack, p95 ms | Query, p95 ms | Memory | Log on disk | Replica behind, at most |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 60,000 | 300 s | 60,001 | 3.5 | 98.2 | 71.9 | 572 MiB | 448 MiB | 31,500 |
+| 20,000 | 20 s | 20,005 | 2.9 | 19.6 | 49.1 | 577 MiB | 434 MiB | 2,000 |
+| 40,000 | 20 s | 40,020 | 3.0 | 46.9 | 68.3 | 547 MiB | 377 MiB | 8,000 |
+| 60,000 | 20 s | 59,906 | 3.2 | 78.9 | 67.3 | 591 MiB | 426 MiB | 20,500 |
+| 80,000 | 20 s | 80,013 | 4.0 | 87.8 | 74.2 | 602 MiB | 381 MiB | 16,500 |
+| 100,000 | 20 s | 99,978 | 9.0 | 138 | 96.6 | 675 MiB | 395 MiB | 28,000 |
+| 120,000 | 20 s | 118,873 | 29.9 | 235 | 115 | 761 MiB | 438 MiB | 56,000 |
+| 140,000 | 20 s | 139,558 | 63.7 | 280 | 145 | 920 MiB | 406 MiB | 159,000 |
+| 160,000 | 21 s | 151,891 | 451 | 1,201 | 184 | 1,530 MiB | 392 MiB | 527,000 |
+| 180,000 | 25 s | 145,856 | 2,678 | 4,733 | 168 | 2,117 MiB | 462 MiB | 380,000 |
+
+The server keeps up with 140,000 lines a second, counting a rate as kept if at least 99% of it is acknowledged as it comes in. Past that a queue builds up, and nothing is lost. After the steady rate all 18,000,500 lines were on the primary and on the replica, and at the end all 36,002,500.
+
+The first run of this test ended badly. At 70,000 lines a second the server fell behind after a while, and its log grew to 5.5 GB. Two faults in sealing were behind it:
+
+- Every writer that found the store full queued up to seal it. By the time it had its turn the decision was out of date, and it sealed a segment that had only just begun. There were 21,000 segments in place of a few hundred. Now one sealer decides anew each time, and writers wait only when twice the allowed amount is unsealed.
+- A partition with little traffic was not sealed while all of them together stayed under the limit. Its oldest row then kept every log file after it. Now such a row gets its partition sealed.
+
+The replica was next. It parsed on one core and waited for an fsync after every 10,000 records, so at 130,000 lines a second it fell a million records behind. It now parses on all cores and asks for up to 100,000 records at a time when it is behind.
+
+`TestReplicaFailures` kills a replica eight times while the primary takes writes, and then the primary. The replica ends with exactly the primary's lines, answers queries while the primary is gone, and reports in `/ready` that it has lost contact.
+
+Hardware: 4 threads of an AMD EPYC 9V74 80-Core Processor, commit 331e742, from `go run ./cmd/measure --study load`. The state of the servers at every second is in [results/load.json](../results/load.json).
+
 ## Running it safely
 
-- With `--fsync always`, the default, and `--fsync interval`, a line is on disk before it is acknowledged. With `never` the operating system decides, and a power cut can lose the latest acknowledged lines.
+- With `--fsync always`, the default, and `--fsync interval`, a line is on disk before it is acknowledged. With `never` the operating system decides, and a power cut can lose the latest acknowledged lines, about 36 for each cut in the test above.
 - The server listens on this machine only, unless told otherwise, and does not check who is asking. Put a proxy with authentication in front of it before opening it to a network.
 - A replica takes no writes and does not take over from the primary by itself.
 - If the newest log file ends in a bad record, the server cuts it there, says so when it starts, and keeps the bytes in a `.cut` file beside the log.

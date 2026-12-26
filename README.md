@@ -11,17 +11,17 @@ docker compose up -d
 go run ./cmd/plog demo
 ```
 
-The demo generates 250,000 log lines and runs everything on them: a primary and a replica in separate processes, ingest, queries, a query plan, a replica restart, a crash of the primary, and a snapshot with a restore. It takes a minute or two and deletes its files at the end. Part of the output, from a laptop with an Intel Core Ultra 7 155U and an NVMe SSD:
+The demo generates 250,000 log lines and runs everything on them: a primary and a replica in separate processes, ingest, queries, a query plan, a replica restart, a crash of the primary, and a snapshot with a restore. It takes about half a minute once Go has built it, and deletes its files at the end. Part of the output, from a laptop with an Intel Core Ultra 7 155U and an NVMe SSD:
 
 ```
 == ingest with an fsync before every acknowledgement
-ingested 200000 lines (0 rejected), 46.81 MiB, in 11.333s: 17647 lines/s, 4.13 MiB/s
+ingested 200000 lines (0 rejected), 46.81 MiB, in 2.475s: 80796 lines/s, 18.91 MiB/s
 
 == query: service = "api" AND status >= 500 AND msg CONTAINS "timeout" AND ts < "2026-12-25T03:00:00Z"
 ...
 the same count from the indexes, then from reading every block of every partition:
-count=42 elapsed=2.0422ms segments=0/3 skipped blocks=0/3 skipped rows_evaluated=3198 bytes_read=15.4 KiB of 229.5 KiB
-count=42 elapsed=89.2263ms segments=0/193 skipped blocks=0/193 skipped rows_evaluated=200000 bytes_read=148.5 KiB of 13.84 MiB
+count=42 elapsed=1.6917ms segments=0/3 skipped blocks=0/3 skipped rows_evaluated=3198 bytes_read=15.4 KiB of 229.5 KiB
+count=42 elapsed=39.128ms segments=0/193 skipped blocks=0/193 skipped rows_evaluated=200000 bytes_read=148.5 KiB of 13.84 MiB
 
 == explain: service IN ("api", "web") AND latency_ms > 800 AND ts >= "2026-12-25T22:00:00Z"
 query: (service IN ("api", "web") AND latency_ms > 800 AND ts >= 1798236000000)
@@ -33,18 +33,19 @@ partition api/2026122522
 ...
 segments: 4, skipped 4; blocks to scan: 0, skipped 0
 estimated read: 0 B of 300.2 KiB (0.0%), rows to evaluate <= 0
+expected: about 0 lines in 0.00 ms
 
 == stop the replica, ingest more, start it again
-ingested 50000 lines (0 rejected), 11.70 MiB, in 2.562s: 19514 lines/s, 4.57 MiB/s
-ready again after 2.349s: {"detail":"applied 250000, primary at 250000, 0 behind","ready":true}
+ingested 50000 lines (0 rejected), 11.70 MiB, in 530ms: 94383 lines/s, 22.09 MiB/s
+ready again after 325ms: {"detail":"applied 250000, primary at 250000, 0 behind","ready":true}
 
 == kill the primary, start it again, count the lines
-count=250000 elapsed=3.5754ms segments=0/244 skipped blocks=0/193 skipped rows_evaluated=250000 bytes_read=11.65 MiB of 25.49 MiB
+count=250000 elapsed=1.639ms segments=0/244 skipped blocks=0/193 skipped rows_evaluated=250000 bytes_read=11.65 MiB of 25.49 MiB
 
 == snapshot to object storage and restore
-snapshot 20261226T081134.706426400Z: 244 segments, 250000 rows, 18.65 MiB, complete through sequence 250000
-restored 20261226T081134.706426400Z: 244 segments, 250000 rows, 18.65 MiB, complete through sequence 250000
-count=250000 elapsed=11.449ms segments=0/244 skipped blocks=0/244 skipped rows_evaluated=250000 bytes_read=0 B of 17.32 MiB
+snapshot 20261226T134543.385817100Z: 244 segments, 250000 rows, 18.65 MiB, complete through sequence 250000
+restored 20261226T134543.385817100Z: 244 segments, 250000 rows, 18.65 MiB, complete through sequence 250000
+count=250000 elapsed=560.9µs segments=0/244 skipped blocks=0/244 skipped rows_evaluated=250000 bytes_read=0 B of 17.32 MiB
 ```
 
 To run it as a server:
@@ -64,49 +65,72 @@ The server listens on this machine only, unless told otherwise. Put a proxy with
 
 ## Results
 
-Skipping makes queries for exact values **19 to 125 times faster** than reading everything with the same engine, and ingest is **2.6 to 3.7 times faster than SQLite** with four indexes, in 6 to 20 times less disk space.
+Skipping makes queries for exact values **21 to 284 times faster** than reading everything with the same engine, and ingest is **2.9 to 3.5 times faster than SQLite** with four indexes, in 6 to 20 times less disk space.
 
 Six of the twelve queries measured, p95 of 20 runs in milliseconds:
 
 | Query | Lines searched | Lines found | This engine | Same engine, no skipping | gzip and grep |
 |---|--:|--:|--:|--:|--:|
-| One path on one day, access log | 1,891,714 | 1,051 | **1.5** | 192 | 349 |
-| Server errors in one section, access log | 1,891,714 | 2 | **2.7** | 149 | 393 |
-| Path never seen, access log | 1,891,714 | 0 | **4.2** | 186 | 334 |
-| Request id never seen, generated log | 1,000,000 | 0 | **1.0** | 55.2 | 385 |
-| Errors of one service in one hour, generated log | 1,000,000 | 912 | **1.8** | 52.5 | 385 |
-| One request id, generated log | 1,000,000 | 1 | **2.9** | 54.5 | 383 |
+| One path on one day, access log | 1,891,714 | 1,051 | **0.69** | 195 | 365 |
+| Server errors in one section, access log | 1,891,714 | 2 | **2.0** | 139 | 439 |
+| Path never seen, access log | 1,891,714 | 0 | **2.9** | 187 | 389 |
+| Request id never seen, generated log | 1,000,000 | 0 | **0.99** | 81.2 | 470 |
+| Errors of one service in one hour, generated log | 1,000,000 | 912 | **2.3** | 71.8 | 473 |
+| One request id, generated log | 1,000,000 | 1 | **3.7** | 77.8 | 472 |
 
-Three of the queries are also faster than SQLite with an index suited to them and its whole database in cache:
+Four of the queries are also faster than SQLite with an index suited to them and its whole database in cache:
 
 | Query | Lines found | This engine | SQLite |
 |---|--:|--:|--:|
-| All successful requests, access log | 1,701,534 | **551** | 1163 |
-| All info lines, generated log | 476,711 | **278** | 387 |
-| Errors of one service in one hour, generated log | 912 | **1.8** | 2.7 |
+| All successful requests, access log | 1,701,534 | **583** | 953 |
+| All info lines, generated log | 476,711 | **346** | 449 |
+| Errors of one service in one hour, generated log | 912 | **2.3** | 3.4 |
+| One path on one day, access log | 1,051 | **0.69** | 1.7 |
 
 Ingest, with an fsync before every acknowledged batch of 5,000 lines:
 
 | System | Access log, lines/s | Generated log, lines/s |
 |---|--:|--:|
-| This engine | **218,445** | **156,868** |
-| SQLite, four indexes | 84,226 | 42,162 |
+| This engine | **221,132** | **153,326** |
+| SQLite, four indexes | 62,922 | 53,231 |
 
 Durability, checked on every push:
 
 | Test | Result |
 |---|---|
-| Power cut at every disk operation, three fsync policies, four ways of losing unsynced data | 16,332 cuts, the store opens after each one |
+| Power cut at every disk operation, three fsync policies, four ways of losing unsynced data | More than 16,000 cuts, and the store opens after each one |
 | A real ext4 volume shut down 300 times while clients write, fsync `always` | 0 acknowledged lines lost |
 | The same with fsync `interval` | 0 acknowledged lines lost |
 | Server killed 24 times while clients write | 0 acknowledged lines lost |
 
-Hardware: GitHub Actions runners with 4 threads, an AMD EPYC 7763 for the access log and an EPYC 9V74 for the generated log. Commit d05fb52 for the timings. The [measure](.github/workflows/measure.yml) workflow produces them, or these commands, which also need Python 3, gzip and grep:
+Under load, with the server, its replica and the client on one machine with 4 threads:
+
+| Test | Result |
+|---|---|
+| 60,000 lines a second for five minutes, fsync `always` | 18,000,500 lines, all on both servers. Median acknowledgement 3.5 ms |
+| Highest rate it kept up with for 20 seconds | 140,000 lines a second, 95% acknowledged within 280 ms |
+| Log on disk during the five minutes | 448 MiB at most |
+
+What each kind of index is worth, measured by leaving it out:
+
+| Index | Question | With it | Without it |
+|---|---|--:|--:|
+| Bloom filter | Request id never seen, generated log | **0.37 ms** | 58.4 ms |
+| Smallest and largest value | Latency over 900 ms, generated log | **13.6 ms** | 55.8 ms |
+| Partitions by key and time | One path on one day, access log | **0.40 ms** | 1.54 ms |
+| Bitmaps | Server errors in one section, access log | **1.01 ms** | 1.56 ms |
+
+`explain` also predicts the time a query takes. On 80 questions it had not seen, 91% of the predictions were within a factor of two.
+
+Hardware: GitHub Actions runners with 4 threads. Query and ingest times are from an Intel Xeon Platinum 8573C for the access log and an AMD EPYC 7763 for the generated log, at commit 331e742. The load test ran on an AMD EPYC 9V74 at commit 331e742, and the index and prediction studies on an AMD EPYC 9V45 and 9V74 at commit 4103b91. The [measure](.github/workflows/measure.yml) workflow produces them all, or these commands, of which the first three also need Python 3, gzip and grep:
 
 ```
 sh scripts/fetch_access_log.sh
 go run ./cmd/measure --data access    --lines 2000000 --out results/access.json
 go run ./cmd/measure --data generated --lines 1000000 --out results/generated.json
+go run ./cmd/measure --study load --out results/load.json
+go run ./cmd/measure --study indexes --data generated --out results/indexes-generated.json
+go run ./cmd/measure --study cost --out results/cost.json
 ```
 
 All twelve queries on all four systems, with bytes read and disk sizes, are in [docs/writeup.md](docs/writeup.md). Every single run is in [results/](results/).

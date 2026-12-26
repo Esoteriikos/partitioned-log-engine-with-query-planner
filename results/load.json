@@ -1,0 +1,3667 @@
+{
+ "acknowledged_lines": 36002500,
+ "commit": "331e742",
+ "fsync": "always",
+ "lines_found_after_sustained": {
+  "primary": 18000500,
+  "replica": 18000500
+ },
+ "lines_found_at_the_end": {
+  "primary": 36002500,
+  "replica": 36002500
+ },
+ "lines_per_request": 500,
+ "machine": {
+  "arch": "amd64",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "go": "go1.25.0",
+  "grep": "grep (GNU grep) 3.12",
+  "os": "linux",
+  "threads": 4
+ },
+ "notes": [
+  "The server, its replica and the client share one machine.",
+  "Requests are sent on a fixed schedule. A request that has to wait for its turn counts that wait in its latency.",
+  "A rate counts as kept if 95% of it is acknowledged in time and no request fails.",
+  "A query finds the errors of one service, or one request id, and runs five times a second."
+ ],
+ "steps": [
+  {
+   "offered_lines_per_second": 20000,
+   "seconds": 19.994610525,
+   "acknowledged_lines": 400000,
+   "acknowledged_lines_per_second": 20005.39092771351,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 800,
+    "p50_ms": 2.884,
+    "p95_ms": 19.6,
+    "min_ms": 1.993,
+    "all_us": null
+   },
+   "query": {
+    "runs": 87,
+    "p50_ms": 23.413,
+    "p95_ms": 49.149,
+    "min_ms": 16.851,
+    "all_us": null
+   },
+   "peak_memory_bytes": 605294592,
+   "peak_log_bytes": 455148775,
+   "most_records_replica_was_behind": 2000,
+   "kept_up": true,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 0.051127085,
+   "samples": [
+    {
+     "second": 0.000559398,
+     "memory_bytes": 600031232,
+     "log_bytes": 455148775,
+     "segments": 264,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.012626595,
+     "memory_bytes": 605294592,
+     "log_bytes": 326391218,
+     "segments": 268,
+     "replica_behind": 1500
+    },
+    {
+     "second": 2.013758617,
+     "memory_bytes": 517337088,
+     "log_bytes": 331901396,
+     "segments": 268,
+     "replica_behind": 1500
+    },
+    {
+     "second": 3.015214059,
+     "memory_bytes": 459431936,
+     "log_bytes": 270210391,
+     "segments": 270,
+     "replica_behind": 1500
+    },
+    {
+     "second": 4.016081072,
+     "memory_bytes": 492097536,
+     "log_bytes": 275713412,
+     "segments": 270,
+     "replica_behind": 1500
+    },
+    {
+     "second": 5.016793632,
+     "memory_bytes": 537886720,
+     "log_bytes": 281217143,
+     "segments": 270,
+     "replica_behind": 1500
+    },
+    {
+     "second": 6.018262348,
+     "memory_bytes": 460259328,
+     "log_bytes": 286743625,
+     "segments": 270,
+     "replica_behind": 1500
+    },
+    {
+     "second": 7.023567907,
+     "memory_bytes": 476389376,
+     "log_bytes": 292248813,
+     "segments": 270,
+     "replica_behind": 1500
+    },
+    {
+     "second": 8.024239037,
+     "memory_bytes": 478167040,
+     "log_bytes": 297752955,
+     "segments": 270,
+     "replica_behind": 1500
+    },
+    {
+     "second": 9.026253086,
+     "memory_bytes": 478167040,
+     "log_bytes": 303256833,
+     "segments": 270,
+     "replica_behind": 1500
+    },
+    {
+     "second": 10.027223325,
+     "memory_bytes": 497111040,
+     "log_bytes": 308760989,
+     "segments": 270,
+     "replica_behind": 1500
+    },
+    {
+     "second": 11.027756292,
+     "memory_bytes": 533204992,
+     "log_bytes": 314408769,
+     "segments": 270,
+     "replica_behind": 2000
+    },
+    {
+     "second": 12.02903139,
+     "memory_bytes": 460103680,
+     "log_bytes": 319919015,
+     "segments": 270,
+     "replica_behind": 2000
+    },
+    {
+     "second": 13.030441896,
+     "memory_bytes": 460103680,
+     "log_bytes": 325435934,
+     "segments": 270,
+     "replica_behind": 2000
+    },
+    {
+     "second": 14.031073728,
+     "memory_bytes": 521707520,
+     "log_bytes": 330938883,
+     "segments": 270,
+     "replica_behind": 2000
+    },
+    {
+     "second": 15.032291196,
+     "memory_bytes": 504619008,
+     "log_bytes": 269222654,
+     "segments": 278,
+     "replica_behind": 2000
+    },
+    {
+     "second": 16.033524512,
+     "memory_bytes": 504619008,
+     "log_bytes": 274749341,
+     "segments": 278,
+     "replica_behind": 2000
+    },
+    {
+     "second": 17.034912393,
+     "memory_bytes": 518823936,
+     "log_bytes": 280253698,
+     "segments": 278,
+     "replica_behind": 2000
+    },
+    {
+     "second": 18.0354178,
+     "memory_bytes": 530124800,
+     "log_bytes": 285757814,
+     "segments": 278,
+     "replica_behind": 2000
+    },
+    {
+     "second": 19.036627097,
+     "memory_bytes": 522399744,
+     "log_bytes": 291261955,
+     "segments": 278,
+     "replica_behind": 2000
+    }
+   ]
+  },
+  {
+   "offered_lines_per_second": 40000,
+   "seconds": 19.989927346,
+   "acknowledged_lines": 800000,
+   "acknowledged_lines_per_second": 40020.155458948204,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 1600,
+    "p50_ms": 2.981,
+    "p95_ms": 46.889,
+    "min_ms": 1.928,
+    "all_us": null
+   },
+   "query": {
+    "runs": 85,
+    "p50_ms": 27.618,
+    "p95_ms": 68.319,
+    "min_ms": 15.293,
+    "all_us": null
+   },
+   "peak_memory_bytes": 573214720,
+   "peak_log_bytes": 395660693,
+   "most_records_replica_was_behind": 8000,
+   "kept_up": true,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 0.102030038,
+   "samples": [
+    {
+     "second": 0.000752191,
+     "memory_bytes": 522428416,
+     "log_bytes": 296490627,
+     "segments": 278,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.002019674,
+     "memory_bytes": 554504192,
+     "log_bytes": 307511334,
+     "segments": 278,
+     "replica_behind": 2000
+    },
+    {
+     "second": 2.002573537,
+     "memory_bytes": 554586112,
+     "log_bytes": 318530886,
+     "segments": 278,
+     "replica_behind": 2000
+    },
+    {
+     "second": 3.073240475,
+     "memory_bytes": 539779072,
+     "log_bytes": 330388343,
+     "segments": 278,
+     "replica_behind": 3000
+    },
+    {
+     "second": 4.085810428,
+     "memory_bytes": 573214720,
+     "log_bytes": 274337810,
+     "segments": 282,
+     "replica_behind": 3500
+    },
+    {
+     "second": 5.08697603,
+     "memory_bytes": 505528320,
+     "log_bytes": 285347575,
+     "segments": 282,
+     "replica_behind": 4000
+    },
+    {
+     "second": 6.088550483,
+     "memory_bytes": 436924416,
+     "log_bytes": 296366865,
+     "segments": 282,
+     "replica_behind": 3500
+    },
+    {
+     "second": 7.089635936,
+     "memory_bytes": 516284416,
+     "log_bytes": 307393797,
+     "segments": 282,
+     "replica_behind": 3500
+    },
+    {
+     "second": 8.090376313,
+     "memory_bytes": 500473856,
+     "log_bytes": 318555749,
+     "segments": 282,
+     "replica_behind": 4000
+    },
+    {
+     "second": 9.091672296,
+     "memory_bytes": 480858112,
+     "log_bytes": 329562760,
+     "segments": 282,
+     "replica_behind": 3500
+    },
+    {
+     "second": 10.09312156,
+     "memory_bytes": 511193088,
+     "log_bytes": 340573076,
+     "segments": 282,
+     "replica_behind": 4000
+    },
+    {
+     "second": 11.093899832,
+     "memory_bytes": 517316608,
+     "log_bytes": 351592199,
+     "segments": 282,
+     "replica_behind": 4000
+    },
+    {
+     "second": 12.095009796,
+     "memory_bytes": 530706432,
+     "log_bytes": 362611704,
+     "segments": 282,
+     "replica_behind": 4500
+    },
+    {
+     "second": 13.096979691,
+     "memory_bytes": 545034240,
+     "log_bytes": 373643366,
+     "segments": 282,
+     "replica_behind": 2500
+    },
+    {
+     "second": 14.098223627,
+     "memory_bytes": 504385536,
+     "log_bytes": 384650377,
+     "segments": 282,
+     "replica_behind": 2000
+    },
+    {
+     "second": 15.099299116,
+     "memory_bytes": 543592448,
+     "log_bytes": 395660693,
+     "segments": 282,
+     "replica_behind": 2500
+    },
+    {
+     "second": 16.104834362,
+     "memory_bytes": 541810688,
+     "log_bytes": 272404858,
+     "segments": 286,
+     "replica_behind": 8000
+    },
+    {
+     "second": 17.10585844,
+     "memory_bytes": 497053696,
+     "log_bytes": 283424281,
+     "segments": 286,
+     "replica_behind": 2500
+    },
+    {
+     "second": 18.107189946,
+     "memory_bytes": 447733760,
+     "log_bytes": 294456331,
+     "segments": 286,
+     "replica_behind": 2500
+    },
+    {
+     "second": 19.134927297,
+     "memory_bytes": 460177408,
+     "log_bytes": 305325548,
+     "segments": 286,
+     "replica_behind": 1500
+    }
+   ]
+  },
+  {
+   "offered_lines_per_second": 60000,
+   "seconds": 20.039608283,
+   "acknowledged_lines": 1200500,
+   "acknowledged_lines_per_second": 59906.360595801074,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 2401,
+    "p50_ms": 3.18,
+    "p95_ms": 78.889,
+    "min_ms": 1.888,
+    "all_us": null
+   },
+   "query": {
+    "runs": 84,
+    "p50_ms": 34.377,
+    "p95_ms": 67.345,
+    "min_ms": 15.144,
+    "all_us": null
+   },
+   "peak_memory_bytes": 620089344,
+   "peak_log_bytes": 447030233,
+   "most_records_replica_was_behind": 20500,
+   "kept_up": true,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 0.102063993,
+   "samples": [
+    {
+     "second": 0.000562673,
+     "memory_bytes": 464195584,
+     "log_bytes": 315233306,
+     "segments": 286,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.002060118,
+     "memory_bytes": 525733888,
+     "log_bytes": 331770054,
+     "segments": 286,
+     "replica_behind": 3000
+    },
+    {
+     "second": 2.003010899,
+     "memory_bytes": 539983872,
+     "log_bytes": 281240576,
+     "segments": 288,
+     "replica_behind": 3500
+    },
+    {
+     "second": 3.004415053,
+     "memory_bytes": 544112640,
+     "log_bytes": 297753784,
+     "segments": 288,
+     "replica_behind": 3500
+    },
+    {
+     "second": 4.006106844,
+     "memory_bytes": 555376640,
+     "log_bytes": 314278443,
+     "segments": 288,
+     "replica_behind": 3500
+    },
+    {
+     "second": 5.006749988,
+     "memory_bytes": 532414464,
+     "log_bytes": 330801711,
+     "segments": 288,
+     "replica_behind": 3500
+    },
+    {
+     "second": 6.008690911,
+     "memory_bytes": 566345728,
+     "log_bytes": 279565963,
+     "segments": 296,
+     "replica_behind": 1000
+    },
+    {
+     "second": 7.011777231,
+     "memory_bytes": 592068608,
+     "log_bytes": 296635031,
+     "segments": 296,
+     "replica_behind": 3000
+    },
+    {
+     "second": 8.015176009,
+     "memory_bytes": 611336192,
+     "log_bytes": 313302600,
+     "segments": 296,
+     "replica_behind": 7000
+    },
+    {
+     "second": 9.09618185,
+     "memory_bytes": 514674688,
+     "log_bytes": 330525702,
+     "segments": 300,
+     "replica_behind": 13500
+    },
+    {
+     "second": 10.101301908,
+     "memory_bytes": 493137920,
+     "log_bytes": 347727065,
+     "segments": 300,
+     "replica_behind": 3500
+    },
+    {
+     "second": 11.10235461,
+     "memory_bytes": 489009152,
+     "log_bytes": 364400624,
+     "segments": 300,
+     "replica_behind": 6000
+    },
+    {
+     "second": 12.103322078,
+     "memory_bytes": 531095552,
+     "log_bytes": 380935066,
+     "segments": 300,
+     "replica_behind": 3500
+    },
+    {
+     "second": 13.103930997,
+     "memory_bytes": 563064832,
+     "log_bytes": 397446842,
+     "segments": 300,
+     "replica_behind": 3500
+    },
+    {
+     "second": 14.106127961,
+     "memory_bytes": 594145280,
+     "log_bytes": 413971822,
+     "segments": 300,
+     "replica_behind": 3500
+    },
+    {
+     "second": 15.106965547,
+     "memory_bytes": 556216320,
+     "log_bytes": 430501909,
+     "segments": 300,
+     "replica_behind": 3500
+    },
+    {
+     "second": 16.108363517,
+     "memory_bytes": 604778496,
+     "log_bytes": 447030233,
+     "segments": 300,
+     "replica_behind": 3000
+    },
+    {
+     "second": 17.109328842,
+     "memory_bytes": 620089344,
+     "log_bytes": 329144483,
+     "segments": 304,
+     "replica_behind": 20500
+    },
+    {
+     "second": 18.11216975,
+     "memory_bytes": 541138944,
+     "log_bytes": 345810080,
+     "segments": 304,
+     "replica_behind": 4000
+    },
+    {
+     "second": 19.118988478,
+     "memory_bytes": 504909824,
+     "log_bytes": 362483965,
+     "segments": 304,
+     "replica_behind": 6500
+    }
+   ]
+  },
+  {
+   "offered_lines_per_second": 80000,
+   "seconds": 19.996672264,
+   "acknowledged_lines": 1600000,
+   "acknowledged_lines_per_second": 80013.31315913395,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 3200,
+    "p50_ms": 3.957,
+    "p95_ms": 87.763,
+    "min_ms": 1.89,
+    "all_us": null
+   },
+   "query": {
+    "runs": 82,
+    "p50_ms": 36.303,
+    "p95_ms": 74.231,
+    "min_ms": 17.255,
+    "all_us": null
+   },
+   "peak_memory_bytes": 630890496,
+   "peak_log_bytes": 399247151,
+   "most_records_replica_was_behind": 16500,
+   "kept_up": true,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 0.102321954,
+   "samples": [
+    {
+     "second": 0.001145379,
+     "memory_bytes": 500559872,
+     "log_bytes": 377069338,
+     "segments": 304,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.003064316,
+     "memory_bytes": 584351744,
+     "log_bytes": 399247151,
+     "segments": 304,
+     "replica_behind": 13000
+    },
+    {
+     "second": 2.004819332,
+     "memory_bytes": 516186112,
+     "log_bytes": 286861852,
+     "segments": 306,
+     "replica_behind": 7500
+    },
+    {
+     "second": 3.006303618,
+     "memory_bytes": 590614528,
+     "log_bytes": 308890389,
+     "segments": 306,
+     "replica_behind": 6500
+    },
+    {
+     "second": 4.007987752,
+     "memory_bytes": 627798016,
+     "log_bytes": 330940139,
+     "segments": 306,
+     "replica_behind": 13500
+    },
+    {
+     "second": 5.010293801,
+     "memory_bytes": 596832256,
+     "log_bytes": 285758722,
+     "segments": 318,
+     "replica_behind": 8000
+    },
+    {
+     "second": 6.011234973,
+     "memory_bytes": 504709120,
+     "log_bytes": 307936616,
+     "segments": 318,
+     "replica_behind": 7500
+    },
+    {
+     "second": 7.011828974,
+     "memory_bytes": 550428672,
+     "log_bytes": 329975753,
+     "segments": 318,
+     "replica_behind": 4000
+    },
+    {
+     "second": 8.013034524,
+     "memory_bytes": 546496512,
+     "log_bytes": 352004365,
+     "segments": 318,
+     "replica_behind": 4000
+    },
+    {
+     "second": 9.013631295,
+     "memory_bytes": 550608896,
+     "log_bytes": 374054897,
+     "segments": 318,
+     "replica_behind": 7500
+    },
+    {
+     "second": 10.084934233,
+     "memory_bytes": 581619712,
+     "log_bytes": 397724954,
+     "segments": 318,
+     "replica_behind": 10500
+    },
+    {
+     "second": 11.085517005,
+     "memory_bytes": 500948992,
+     "log_bytes": 285354996,
+     "segments": 322,
+     "replica_behind": 6000
+    },
+    {
+     "second": 12.09261032,
+     "memory_bytes": 523419648,
+     "log_bytes": 306555766,
+     "segments": 322,
+     "replica_behind": 5500
+    },
+    {
+     "second": 13.093283443,
+     "memory_bytes": 553238528,
+     "log_bytes": 329561461,
+     "segments": 322,
+     "replica_behind": 6000
+    },
+    {
+     "second": 14.096908258,
+     "memory_bytes": 569024512,
+     "log_bytes": 351749777,
+     "segments": 322,
+     "replica_behind": 7000
+    },
+    {
+     "second": 15.097722409,
+     "memory_bytes": 583114752,
+     "log_bytes": 373768934,
+     "segments": 322,
+     "replica_behind": 5500
+    },
+    {
+     "second": 16.127934146,
+     "memory_bytes": 567316480,
+     "log_bytes": 395530230,
+     "segments": 322,
+     "replica_behind": 5500
+    },
+    {
+     "second": 17.12897754,
+     "memory_bytes": 579330048,
+     "log_bytes": 284105592,
+     "segments": 324,
+     "replica_behind": 4000
+    },
+    {
+     "second": 18.147460469,
+     "memory_bytes": 630890496,
+     "log_bytes": 306135322,
+     "segments": 324,
+     "replica_behind": 16500
+    },
+    {
+     "second": 19.148451441,
+     "memory_bytes": 568889344,
+     "log_bytes": 328598882,
+     "segments": 328,
+     "replica_behind": 7000
+    }
+   ]
+  },
+  {
+   "offered_lines_per_second": 100000,
+   "seconds": 20.004462779,
+   "acknowledged_lines": 2000000,
+   "acknowledged_lines_per_second": 99977.69108298831,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 4000,
+    "p50_ms": 8.958,
+    "p95_ms": 138.418,
+    "min_ms": 1.861,
+    "all_us": null
+   },
+   "query": {
+    "runs": 80,
+    "p50_ms": 43.459,
+    "p95_ms": 96.566,
+    "min_ms": 18.938,
+    "all_us": null
+   },
+   "peak_memory_bytes": 707665920,
+   "peak_log_bytes": 414681713,
+   "most_records_replica_was_behind": 28000,
+   "kept_up": true,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 0.153258188,
+   "samples": [
+    {
+     "second": 0.000601895,
+     "memory_bytes": 523874304,
+     "log_bytes": 280116566,
+     "segments": 336,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.040956324,
+     "memory_bytes": 529936384,
+     "log_bytes": 308216343,
+     "segments": 336,
+     "replica_behind": 21000
+    },
+    {
+     "second": 2.07578454,
+     "memory_bytes": 701616128,
+     "log_bytes": 336719130,
+     "segments": 336,
+     "replica_behind": 9000
+    },
+    {
+     "second": 3.108092085,
+     "memory_bytes": 669179904,
+     "log_bytes": 364405675,
+     "segments": 336,
+     "replica_behind": 26500
+    },
+    {
+     "second": 4.184092859,
+     "memory_bytes": 707665920,
+     "log_bytes": 392634284,
+     "segments": 336,
+     "replica_behind": 20000
+    },
+    {
+     "second": 5.186812908,
+     "memory_bytes": 681381888,
+     "log_bytes": 287148533,
+     "segments": 340,
+     "replica_behind": 19500
+    },
+    {
+     "second": 6.188172646,
+     "memory_bytes": 570585088,
+     "log_bytes": 316196879,
+     "segments": 340,
+     "replica_behind": 19000
+    },
+    {
+     "second": 7.199071066,
+     "memory_bytes": 582897664,
+     "log_bytes": 344031262,
+     "segments": 340,
+     "replica_behind": 19500
+    },
+    {
+     "second": 8.199808894,
+     "memory_bytes": 607092736,
+     "log_bytes": 371559768,
+     "segments": 340,
+     "replica_behind": 8500
+    },
+    {
+     "second": 9.212050064,
+     "memory_bytes": 581943296,
+     "log_bytes": 398138549,
+     "segments": 340,
+     "replica_behind": 11000
+    },
+    {
+     "second": 10.213517234,
+     "memory_bytes": 620027904,
+     "log_bytes": 292644520,
+     "segments": 346,
+     "replica_behind": 4500
+    },
+    {
+     "second": 11.273460051,
+     "memory_bytes": 593125376,
+     "log_bytes": 321857007,
+     "segments": 346,
+     "replica_behind": 12500
+    },
+    {
+     "second": 12.274427111,
+     "memory_bytes": 540495872,
+     "log_bytes": 282188529,
+     "segments": 354,
+     "replica_behind": 10500
+    },
+    {
+     "second": 13.278064648,
+     "memory_bytes": 623140864,
+     "log_bytes": 309609770,
+     "segments": 354,
+     "replica_behind": 6000
+    },
+    {
+     "second": 14.285899563,
+     "memory_bytes": 650829824,
+     "log_bytes": 337137755,
+     "segments": 354,
+     "replica_behind": 7500
+    },
+    {
+     "second": 15.287984085,
+     "memory_bytes": 632692736,
+     "log_bytes": 364422244,
+     "segments": 354,
+     "replica_behind": 4000
+    },
+    {
+     "second": 16.437338494,
+     "memory_bytes": 680374272,
+     "log_bytes": 329562523,
+     "segments": 358,
+     "replica_behind": 28000
+    },
+    {
+     "second": 17.440090706,
+     "memory_bytes": 613564416,
+     "log_bytes": 357254968,
+     "segments": 358,
+     "replica_behind": 13500
+    },
+    {
+     "second": 18.441386999,
+     "memory_bytes": 617586688,
+     "log_bytes": 384787857,
+     "segments": 358,
+     "replica_behind": 8000
+    },
+    {
+     "second": 19.522237207,
+     "memory_bytes": 683700224,
+     "log_bytes": 414681713,
+     "segments": 358,
+     "replica_behind": 18500
+    }
+   ]
+  },
+  {
+   "offered_lines_per_second": 120000,
+   "seconds": 20.193851207,
+   "acknowledged_lines": 2400500,
+   "acknowledged_lines_per_second": 118872.81803719986,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 4801,
+    "p50_ms": 29.942,
+    "p95_ms": 234.639,
+    "min_ms": 1.85,
+    "all_us": null
+   },
+   "query": {
+    "runs": 77,
+    "p50_ms": 55.301,
+    "p95_ms": 115.199,
+    "min_ms": 21.55,
+    "all_us": null
+   },
+   "peak_memory_bytes": 797454336,
+   "peak_log_bytes": 458889815,
+   "most_records_replica_was_behind": 56000,
+   "kept_up": true,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 0.18201548,
+   "samples": [
+    {
+     "second": 0.000800097,
+     "memory_bytes": 675037184,
+     "log_bytes": 427753793,
+     "segments": 358,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.030542652,
+     "memory_bytes": 689618944,
+     "log_bytes": 458889815,
+     "segments": 358,
+     "replica_behind": 20500
+    },
+    {
+     "second": 2.137304149,
+     "memory_bytes": 706953216,
+     "log_bytes": 293614995,
+     "segments": 364,
+     "replica_behind": 56000
+    },
+    {
+     "second": 3.145763269,
+     "memory_bytes": 701345792,
+     "log_bytes": 329425348,
+     "segments": 364,
+     "replica_behind": 44000
+    },
+    {
+     "second": 4.146853942,
+     "memory_bytes": 720441344,
+     "log_bytes": 295956893,
+     "segments": 372,
+     "replica_behind": 39000
+    },
+    {
+     "second": 5.158669788,
+     "memory_bytes": 688623616,
+     "log_bytes": 328323883,
+     "segments": 372,
+     "replica_behind": 23000
+    },
+    {
+     "second": 6.16454742,
+     "memory_bytes": 776134656,
+     "log_bytes": 293073719,
+     "segments": 376,
+     "replica_behind": 40500
+    },
+    {
+     "second": 7.229040311,
+     "memory_bytes": 690896896,
+     "log_bytes": 330663262,
+     "segments": 376,
+     "replica_behind": 38500
+    },
+    {
+     "second": 8.394650664,
+     "memory_bytes": 677396480,
+     "log_bytes": 368802383,
+     "segments": 376,
+     "replica_behind": 38000
+    },
+    {
+     "second": 9.445044366,
+     "memory_bytes": 675463168,
+     "log_bytes": 403523983,
+     "segments": 376,
+     "replica_behind": 34000
+    },
+    {
+     "second": 10.458450174,
+     "memory_bytes": 654950400,
+     "log_bytes": 437391889,
+     "segments": 376,
+     "replica_behind": 45000
+    },
+    {
+     "second": 11.512855145,
+     "memory_bytes": 797454336,
+     "log_bytes": 333965442,
+     "segments": 380,
+     "replica_behind": 20500
+    },
+    {
+     "second": 12.537593163,
+     "memory_bytes": 643928064,
+     "log_bytes": 301330385,
+     "segments": 382,
+     "replica_behind": 12000
+    },
+    {
+     "second": 13.644964135,
+     "memory_bytes": 725598208,
+     "log_bytes": 270477317,
+     "segments": 390,
+     "replica_behind": 4500
+    },
+    {
+     "second": 14.696390471,
+     "memory_bytes": 773480448,
+     "log_bytes": 306294915,
+     "segments": 390,
+     "replica_behind": 12500
+    },
+    {
+     "second": 15.872473869,
+     "memory_bytes": 739491840,
+     "log_bytes": 341807271,
+     "segments": 390,
+     "replica_behind": 42500
+    },
+    {
+     "second": 16.891818972,
+     "memory_bytes": 692674560,
+     "log_bytes": 312069946,
+     "segments": 394,
+     "replica_behind": 24500
+    },
+    {
+     "second": 17.898450823,
+     "memory_bytes": 669548544,
+     "log_bytes": 346510811,
+     "segments": 394,
+     "replica_behind": 17500
+    },
+    {
+     "second": 18.919307641,
+     "memory_bytes": 694730752,
+     "log_bytes": 377907096,
+     "segments": 394,
+     "replica_behind": 5000
+    },
+    {
+     "second": 19.952610728,
+     "memory_bytes": 677425152,
+     "log_bytes": 279291427,
+     "segments": 398,
+     "replica_behind": 31000
+    }
+   ]
+  },
+  {
+   "offered_lines_per_second": 140000,
+   "seconds": 20.066863713,
+   "acknowledged_lines": 2800500,
+   "acknowledged_lines_per_second": 139558.43025862286,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 5601,
+    "p50_ms": 63.696,
+    "p95_ms": 280.113,
+    "min_ms": 1.941,
+    "all_us": null
+   },
+   "query": {
+    "runs": 72,
+    "p50_ms": 65.552,
+    "p95_ms": 144.884,
+    "min_ms": 30.528,
+    "all_us": null
+   },
+   "peak_memory_bytes": 964521984,
+   "peak_log_bytes": 425949975,
+   "most_records_replica_was_behind": 159000,
+   "kept_up": true,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 0.660578414,
+   "samples": [
+    {
+     "second": 0.001162275,
+     "memory_bytes": 689541120,
+     "log_bytes": 282456187,
+     "segments": 398,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.00434885,
+     "memory_bytes": 636424192,
+     "log_bytes": 321169401,
+     "segments": 398,
+     "replica_behind": 40000
+    },
+    {
+     "second": 2.06484692,
+     "memory_bytes": 666259456,
+     "log_bytes": 292931569,
+     "segments": 400,
+     "replica_behind": 29500
+    },
+    {
+     "second": 3.067453316,
+     "memory_bytes": 740397056,
+     "log_bytes": 330388701,
+     "segments": 400,
+     "replica_behind": 34000
+    },
+    {
+     "second": 4.07642678,
+     "memory_bytes": 783736832,
+     "log_bytes": 305043350,
+     "segments": 408,
+     "replica_behind": 66000
+    },
+    {
+     "second": 5.240767722,
+     "memory_bytes": 787529728,
+     "log_bytes": 272127674,
+     "segments": 412,
+     "replica_behind": 57500
+    },
+    {
+     "second": 6.323975764,
+     "memory_bytes": 809730048,
+     "log_bytes": 322950702,
+     "segments": 412,
+     "replica_behind": 74000
+    },
+    {
+     "second": 7.413875671,
+     "memory_bytes": 793985024,
+     "log_bytes": 366744325,
+     "segments": 412,
+     "replica_behind": 81500
+    },
+    {
+     "second": 8.43605317,
+     "memory_bytes": 788357120,
+     "log_bytes": 397738397,
+     "segments": 412,
+     "replica_behind": 101500
+    },
+    {
+     "second": 9.439797338,
+     "memory_bytes": 905879552,
+     "log_bytes": 310435883,
+     "segments": 416,
+     "replica_behind": 132500
+    },
+    {
+     "second": 10.443355292,
+     "memory_bytes": 809877504,
+     "log_bytes": 281917500,
+     "segments": 418,
+     "replica_behind": 109500
+    },
+    {
+     "second": 11.736040106,
+     "memory_bytes": 853094400,
+     "log_bytes": 329424601,
+     "segments": 418,
+     "replica_behind": 108000
+    },
+    {
+     "second": 12.781567828,
+     "memory_bytes": 797835264,
+     "log_bytes": 302293154,
+     "segments": 430,
+     "replica_behind": 117000
+    },
+    {
+     "second": 13.82975804,
+     "memory_bytes": 860037120,
+     "log_bytes": 342245095,
+     "segments": 430,
+     "replica_behind": 159000
+    },
+    {
+     "second": 14.944969198999999,
+     "memory_bytes": 814678016,
+     "log_bytes": 386988888,
+     "segments": 430,
+     "replica_behind": 106500
+    },
+    {
+     "second": 15.976071891,
+     "memory_bytes": 827596800,
+     "log_bytes": 425949975,
+     "segments": 430,
+     "replica_behind": 125500
+    },
+    {
+     "second": 17.273984698,
+     "memory_bytes": 964521984,
+     "log_bytes": 343742900,
+     "segments": 434,
+     "replica_behind": 111000
+    },
+    {
+     "second": 18.298053933,
+     "memory_bytes": 878804992,
+     "log_bytes": 383137732,
+     "segments": 434,
+     "replica_behind": 144000
+    },
+    {
+     "second": 19.42028253,
+     "memory_bytes": 799981568,
+     "log_bytes": 288793571,
+     "segments": 436,
+     "replica_behind": 130000
+    }
+   ]
+  },
+  {
+   "offered_lines_per_second": 160000,
+   "seconds": 21.067691763,
+   "acknowledged_lines": 3200000,
+   "acknowledged_lines_per_second": 151891.34319973201,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 6400,
+    "p50_ms": 450.742,
+    "p95_ms": 1200.579,
+    "min_ms": 1.938,
+    "all_us": null
+   },
+   "query": {
+    "runs": 73,
+    "p50_ms": 80.789,
+    "p95_ms": 183.858,
+    "min_ms": 27.176,
+    "all_us": null
+   },
+   "peak_memory_bytes": 1604059136,
+   "peak_log_bytes": 411368543,
+   "most_records_replica_was_behind": 527000,
+   "kept_up": true,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 2.708661146,
+   "samples": [
+    {
+     "second": 0.002380755,
+     "memory_bytes": 994684928,
+     "log_bytes": 314678864,
+     "segments": 436,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.0592778840000001,
+     "memory_bytes": 812154880,
+     "log_bytes": 291284082,
+     "segments": 448,
+     "replica_behind": 65000
+    },
+    {
+     "second": 2.076025248,
+     "memory_bytes": 954175488,
+     "log_bytes": 334670687,
+     "segments": 448,
+     "replica_behind": 142000
+    },
+    {
+     "second": 3.58006293,
+     "memory_bytes": 799449088,
+     "log_bytes": 402421885,
+     "segments": 448,
+     "replica_behind": 178000
+    },
+    {
+     "second": 4.584314422,
+     "memory_bytes": 919719936,
+     "log_bytes": 314702267,
+     "segments": 452,
+     "replica_behind": 223000
+    },
+    {
+     "second": 5.759216817,
+     "memory_bytes": 901124096,
+     "log_bytes": 366762421,
+     "segments": 452,
+     "replica_behind": 247000
+    },
+    {
+     "second": 6.782672177,
+     "memory_bytes": 922746880,
+     "log_bytes": 272137094,
+     "segments": 454,
+     "replica_behind": 292000
+    },
+    {
+     "second": 8.025603306,
+     "memory_bytes": 933101568,
+     "log_bytes": 327407625,
+     "segments": 454,
+     "replica_behind": 280500
+    },
+    {
+     "second": 9.127097003,
+     "memory_bytes": 982937600,
+     "log_bytes": 293187838,
+     "segments": 466,
+     "replica_behind": 312500
+    },
+    {
+     "second": 10.436971806,
+     "memory_bytes": 1045803008,
+     "log_bytes": 354746317,
+     "segments": 466,
+     "replica_behind": 336000
+    },
+    {
+     "second": 11.448896431,
+     "memory_bytes": 1227620352,
+     "log_bytes": 393666211,
+     "segments": 466,
+     "replica_behind": 371500
+    },
+    {
+     "second": 12.785175549,
+     "memory_bytes": 1242071040,
+     "log_bytes": 305476112,
+     "segments": 470,
+     "replica_behind": 345000
+    },
+    {
+     "second": 13.870959533,
+     "memory_bytes": 1401958400,
+     "log_bytes": 356004401,
+     "segments": 470,
+     "replica_behind": 428500
+    },
+    {
+     "second": 15.131469129,
+     "memory_bytes": 1397170176,
+     "log_bytes": 411368543,
+     "segments": 471,
+     "replica_behind": 411000
+    },
+    {
+     "second": 16.169741943,
+     "memory_bytes": 1473376256,
+     "log_bytes": 313474507,
+     "segments": 476,
+     "replica_behind": 441500
+    },
+    {
+     "second": 17.471409235,
+     "memory_bytes": 1600647168,
+     "log_bytes": 303246370,
+     "segments": 484,
+     "replica_behind": 468500
+    },
+    {
+     "second": 18.981430716,
+     "memory_bytes": 1604059136,
+     "log_bytes": 372242285,
+     "segments": 484,
+     "replica_behind": 519000
+    },
+    {
+     "second": 20.021651287,
+     "memory_bytes": 1583194112,
+     "log_bytes": 335315640,
+     "segments": 488,
+     "replica_behind": 527000
+    },
+    {
+     "second": 21.070748523,
+     "memory_bytes": 1578651648,
+     "log_bytes": 389465803,
+     "segments": 488,
+     "replica_behind": 526000
+    }
+   ]
+  },
+  {
+   "offered_lines_per_second": 180000,
+   "seconds": 24.68531792,
+   "acknowledged_lines": 3600500,
+   "acknowledged_lines_per_second": 145855.9298960003,
+   "failed_requests": 0,
+   "acknowledgement": {
+    "runs": 7201,
+    "p50_ms": 2677.555,
+    "p95_ms": 4732.918,
+    "min_ms": 1.909,
+    "all_us": null
+   },
+   "query": {
+    "runs": 84,
+    "p50_ms": 76.831,
+    "p95_ms": 168.103,
+    "min_ms": 26.493,
+    "all_us": null
+   },
+   "peak_memory_bytes": 2219565056,
+   "peak_log_bytes": 484230312,
+   "most_records_replica_was_behind": 380000,
+   "kept_up": false,
+   "replica_caught_up": true,
+   "replica_caught_up_after_seconds": 2.05268641,
+   "samples": [
+    {
+     "second": 0.000621845,
+     "memory_bytes": 1054363648,
+     "log_bytes": 389465803,
+     "segments": 488,
+     "replica_behind": 0
+    },
+    {
+     "second": 1.050987881,
+     "memory_bytes": 905342976,
+     "log_bytes": 440150335,
+     "segments": 488,
+     "replica_behind": 113500
+    },
+    {
+     "second": 2.159012435,
+     "memory_bytes": 1040633856,
+     "log_bytes": 274746020,
+     "segments": 494,
+     "replica_behind": 88500
+    },
+    {
+     "second": 3.16789566,
+     "memory_bytes": 1178361856,
+     "log_bytes": 328177185,
+     "segments": 494,
+     "replica_behind": 160000
+    },
+    {
+     "second": 4.250775923,
+     "memory_bytes": 1497137152,
+     "log_bytes": 297053926,
+     "segments": 502,
+     "replica_behind": 160500
+    },
+    {
+     "second": 5.28258538,
+     "memory_bytes": 1511485440,
+     "log_bytes": 335479014,
+     "segments": 502,
+     "replica_behind": 158000
+    },
+    {
+     "second": 6.394655048,
+     "memory_bytes": 1594556416,
+     "log_bytes": 301604687,
+     "segments": 506,
+     "replica_behind": 126500
+    },
+    {
+     "second": 7.406299375,
+     "memory_bytes": 1720700928,
+     "log_bytes": 339618787,
+     "segments": 506,
+     "replica_behind": 138500
+    },
+    {
+     "second": 8.428870677,
+     "memory_bytes": 1945579520,
+     "log_bytes": 378180671,
+     "segments": 506,
+     "replica_behind": 150000
+    },
+    {
+     "second": 9.719922627999999,
+     "memory_bytes": 1884405760,
+     "log_bytes": 295414409,
+     "segments": 510,
+     "replica_behind": 191000
+    },
+    {
+     "second": 11.10282277,
+     "memory_bytes": 1990643712,
+     "log_bytes": 283417926,
+     "segments": 512,
+     "replica_behind": 200500
+    },
+    {
+     "second": 12.106141153,
+     "memory_bytes": 2163220480,
+     "log_bytes": 325014701,
+     "segments": 512,
+     "replica_behind": 251000
+    },
+    {
+     "second": 13.30469714,
+     "memory_bytes": 2047184896,
+     "log_bytes": 308626492,
+     "segments": 520,
+     "replica_behind": 237000
+    },
+    {
+     "second": 14.31097822,
+     "memory_bytes": 2024734720,
+     "log_bytes": 336032414,
+     "segments": 524,
+     "replica_behind": 233500
+    },
+    {
+     "second": 15.555235787,
+     "memory_bytes": 1996963840,
+     "log_bytes": 401723164,
+     "segments": 524,
+     "replica_behind": 276500
+    },
+    {
+     "second": 16.579912778,
+     "memory_bytes": 2219565056,
+     "log_bytes": 437536133,
+     "segments": 524,
+     "replica_behind": 306500
+    },
+    {
+     "second": 17.794980271,
+     "memory_bytes": 2140930048,
+     "log_bytes": 484230312,
+     "segments": 524,
+     "replica_behind": 252000
+    },
+    {
+     "second": 19.164238691,
+     "memory_bytes": 1968828416,
+     "log_bytes": 333286064,
+     "segments": 528,
+     "replica_behind": 260000
+    },
+    {
+     "second": 20.230797361,
+     "memory_bytes": 1837527040,
+     "log_bytes": 309724928,
+     "segments": 530,
+     "replica_behind": 301000
+    },
+    {
+     "second": 21.62544426,
+     "memory_bytes": 2061774848,
+     "log_bytes": 298026431,
+     "segments": 542,
+     "replica_behind": 319500
+    },
+    {
+     "second": 22.672779749,
+     "memory_bytes": 2183675904,
+     "log_bytes": 342230996,
+     "segments": 542,
+     "replica_behind": 380000
+    },
+    {
+     "second": 23.721320301,
+     "memory_bytes": 1997565952,
+     "log_bytes": 396084083,
+     "segments": 542,
+     "replica_behind": 375500
+    }
+   ]
+  }
+ ],
+ "sustained": {
+  "offered_lines_per_second": 60000,
+  "seconds": 300.001979011,
+  "acknowledged_lines": 18000500,
+  "acknowledged_lines_per_second": 60001.2708560832,
+  "failed_requests": 0,
+  "acknowledgement": {
+   "runs": 36001,
+   "p50_ms": 3.466,
+   "p95_ms": 98.203,
+   "min_ms": 1.843,
+   "all_us": null
+  },
+  "query": {
+   "runs": 1274,
+   "p50_ms": 31.919,
+   "p95_ms": 71.874,
+   "min_ms": 1.59,
+   "all_us": null
+  },
+  "peak_memory_bytes": 600031232,
+  "peak_log_bytes": 469359861,
+  "most_records_replica_was_behind": 31500,
+  "kept_up": true,
+  "replica_caught_up": true,
+  "replica_caught_up_after_seconds": 0.101995102,
+  "samples": [
+   {
+    "second": 0.001063601,
+    "memory_bytes": 12431360,
+    "log_bytes": 0,
+    "segments": 0,
+    "replica_behind": 0
+   },
+   {
+    "second": 1.001703156,
+    "memory_bytes": 168927232,
+    "log_bytes": 16536748,
+    "segments": 0,
+    "replica_behind": 4000
+   },
+   {
+    "second": 2.002277844,
+    "memory_bytes": 193011712,
+    "log_bytes": 33208026,
+    "segments": 0,
+    "replica_behind": 4000
+   },
+   {
+    "second": 3.003706006,
+    "memory_bytes": 185061376,
+    "log_bytes": 49721234,
+    "segments": 0,
+    "replica_behind": 4000
+   },
+   {
+    "second": 4.004280975,
+    "memory_bytes": 226025472,
+    "log_bytes": 66245893,
+    "segments": 0,
+    "replica_behind": 4500
+   },
+   {
+    "second": 5.004996813,
+    "memory_bytes": 237428736,
+    "log_bytes": 82769161,
+    "segments": 0,
+    "replica_behind": 4000
+   },
+   {
+    "second": 6.006392077,
+    "memory_bytes": 272379904,
+    "log_bytes": 99304973,
+    "segments": 0,
+    "replica_behind": 4000
+   },
+   {
+    "second": 7.007828702,
+    "memory_bytes": 345939968,
+    "log_bytes": 115823332,
+    "segments": 0,
+    "replica_behind": 6500
+   },
+   {
+    "second": 8.009311166,
+    "memory_bytes": 293928960,
+    "log_bytes": 132353047,
+    "segments": 0,
+    "replica_behind": 4500
+   },
+   {
+    "second": 9.014447585,
+    "memory_bytes": 374226944,
+    "log_bytes": 149025922,
+    "segments": 0,
+    "replica_behind": 4500
+   },
+   {
+    "second": 10.049669923,
+    "memory_bytes": 413175808,
+    "log_bytes": 166089362,
+    "segments": 0,
+    "replica_behind": 10500
+   },
+   {
+    "second": 11.06493152,
+    "memory_bytes": 404729856,
+    "log_bytes": 181385235,
+    "segments": 0,
+    "replica_behind": 3000
+   },
+   {
+    "second": 12.082771072,
+    "memory_bytes": 380432384,
+    "log_bytes": 199023106,
+    "segments": 0,
+    "replica_behind": 3000
+   },
+   {
+    "second": 13.092056017,
+    "memory_bytes": 373129216,
+    "log_bytes": 216222528,
+    "segments": 0,
+    "replica_behind": 6000
+   },
+   {
+    "second": 14.092683284,
+    "memory_bytes": 403304448,
+    "log_bytes": 232884969,
+    "segments": 0,
+    "replica_behind": 3500
+   },
+   {
+    "second": 15.093291296,
+    "memory_bytes": 319688704,
+    "log_bytes": 249413693,
+    "segments": 6,
+    "replica_behind": 3500
+   },
+   {
+    "second": 16.094231245,
+    "memory_bytes": 278306816,
+    "log_bytes": 266081200,
+    "segments": 6,
+    "replica_behind": 4000
+   },
+   {
+    "second": 17.095946957,
+    "memory_bytes": 279851008,
+    "log_bytes": 282600534,
+    "segments": 6,
+    "replica_behind": 4000
+   },
+   {
+    "second": 18.097110951,
+    "memory_bytes": 381714432,
+    "log_bytes": 299129093,
+    "segments": 6,
+    "replica_behind": 4000
+   },
+   {
+    "second": 19.136481748,
+    "memory_bytes": 361517056,
+    "log_bytes": 315134910,
+    "segments": 6,
+    "replica_behind": 5000
+   },
+   {
+    "second": 20.137224856,
+    "memory_bytes": 438738944,
+    "log_bytes": 332868186,
+    "segments": 6,
+    "replica_behind": 12500
+   },
+   {
+    "second": 21.143380262,
+    "memory_bytes": 347619328,
+    "log_bytes": 282054880,
+    "segments": 18,
+    "replica_behind": 20500
+   },
+   {
+    "second": 22.144449212,
+    "memory_bytes": 266645504,
+    "log_bytes": 298838871,
+    "segments": 18,
+    "replica_behind": 29000
+   },
+   {
+    "second": 23.146386038,
+    "memory_bytes": 263950336,
+    "log_bytes": 315377054,
+    "segments": 18,
+    "replica_behind": 3500
+   },
+   {
+    "second": 24.188422001,
+    "memory_bytes": 286707712,
+    "log_bytes": 332591015,
+    "segments": 18,
+    "replica_behind": 3500
+   },
+   {
+    "second": 25.262668261,
+    "memory_bytes": 297263104,
+    "log_bytes": 350369278,
+    "segments": 18,
+    "replica_behind": 5000
+   },
+   {
+    "second": 26.275976272,
+    "memory_bytes": 328126464,
+    "log_bytes": 367023877,
+    "segments": 18,
+    "replica_behind": 5500
+   },
+   {
+    "second": 27.306511036,
+    "memory_bytes": 332656640,
+    "log_bytes": 383949370,
+    "segments": 18,
+    "replica_behind": 6000
+   },
+   {
+    "second": 28.307869122,
+    "memory_bytes": 370679808,
+    "log_bytes": 400557121,
+    "segments": 18,
+    "replica_behind": 18000
+   },
+   {
+    "second": 29.382674582,
+    "memory_bytes": 352731136,
+    "log_bytes": 417007269,
+    "segments": 18,
+    "replica_behind": 22000
+   },
+   {
+    "second": 30.383676209,
+    "memory_bytes": 397238272,
+    "log_bytes": 434915218,
+    "segments": 18,
+    "replica_behind": 15000
+   },
+   {
+    "second": 31.385008052,
+    "memory_bytes": 380334080,
+    "log_bytes": 451216571,
+    "segments": 18,
+    "replica_behind": 12500
+   },
+   {
+    "second": 32.46118065,
+    "memory_bytes": 439631872,
+    "log_bytes": 467429943,
+    "segments": 18,
+    "replica_behind": 31500
+   },
+   {
+    "second": 33.46201731,
+    "memory_bytes": 347504640,
+    "log_bytes": 351444040,
+    "segments": 22,
+    "replica_behind": 4500
+   },
+   {
+    "second": 34.462669002,
+    "memory_bytes": 335212544,
+    "log_bytes": 367977680,
+    "segments": 22,
+    "replica_behind": 6500
+   },
+   {
+    "second": 35.494409931,
+    "memory_bytes": 341471232,
+    "log_bytes": 384374863,
+    "segments": 22,
+    "replica_behind": 4000
+   },
+   {
+    "second": 36.495390872,
+    "memory_bytes": 340369408,
+    "log_bytes": 401574839,
+    "segments": 22,
+    "replica_behind": 4000
+   },
+   {
+    "second": 37.509097647,
+    "memory_bytes": 355291136,
+    "log_bytes": 283573178,
+    "segments": 24,
+    "replica_behind": 3000
+   },
+   {
+    "second": 38.512207688,
+    "memory_bytes": 378228736,
+    "log_bytes": 300372620,
+    "segments": 24,
+    "replica_behind": 4000
+   },
+   {
+    "second": 39.513601826,
+    "memory_bytes": 406036480,
+    "log_bytes": 316896151,
+    "segments": 24,
+    "replica_behind": 4000
+   },
+   {
+    "second": 40.519486929,
+    "memory_bytes": 403980288,
+    "log_bytes": 333559344,
+    "segments": 24,
+    "replica_behind": 4500
+   },
+   {
+    "second": 41.531830149,
+    "memory_bytes": 402059264,
+    "log_bytes": 283141509,
+    "segments": 36,
+    "replica_behind": 17500
+   },
+   {
+    "second": 42.5324781,
+    "memory_bytes": 288989184,
+    "log_bytes": 299677279,
+    "segments": 36,
+    "replica_behind": 4000
+   },
+   {
+    "second": 43.571296624,
+    "memory_bytes": 320401408,
+    "log_bytes": 316744844,
+    "segments": 36,
+    "replica_behind": 4000
+   },
+   {
+    "second": 44.592092927,
+    "memory_bytes": 304275456,
+    "log_bytes": 333689277,
+    "segments": 36,
+    "replica_behind": 6500
+   },
+   {
+    "second": 45.599081425,
+    "memory_bytes": 316211200,
+    "log_bytes": 350362250,
+    "segments": 36,
+    "replica_behind": 4000
+   },
+   {
+    "second": 46.600616108,
+    "memory_bytes": 363003904,
+    "log_bytes": 366874455,
+    "segments": 36,
+    "replica_behind": 4000
+   },
+   {
+    "second": 47.601185237,
+    "memory_bytes": 407359488,
+    "log_bytes": 383405139,
+    "segments": 36,
+    "replica_behind": 4000
+   },
+   {
+    "second": 48.602302437,
+    "memory_bytes": 380665856,
+    "log_bytes": 399939843,
+    "segments": 36,
+    "replica_behind": 4500
+   },
+   {
+    "second": 49.603472864,
+    "memory_bytes": 311496704,
+    "log_bytes": 282016517,
+    "segments": 40,
+    "replica_behind": 6500
+   },
+   {
+    "second": 50.638999217,
+    "memory_bytes": 311091200,
+    "log_bytes": 299118762,
+    "segments": 40,
+    "replica_behind": 8500
+   },
+   {
+    "second": 51.681816379,
+    "memory_bytes": 329261056,
+    "log_bytes": 315640150,
+    "segments": 40,
+    "replica_behind": 2500
+   },
+   {
+    "second": 52.682812422,
+    "memory_bytes": 338657280,
+    "log_bytes": 333002579,
+    "segments": 40,
+    "replica_behind": 3000
+   },
+   {
+    "second": 53.689073558,
+    "memory_bytes": 344633344,
+    "log_bytes": 349507912,
+    "segments": 40,
+    "replica_behind": 3500
+   },
+   {
+    "second": 54.690192682,
+    "memory_bytes": 379686912,
+    "log_bytes": 366051059,
+    "segments": 40,
+    "replica_behind": 5500
+   },
+   {
+    "second": 55.717418476,
+    "memory_bytes": 385867776,
+    "log_bytes": 382998721,
+    "segments": 40,
+    "replica_behind": 4000
+   },
+   {
+    "second": 56.718723053,
+    "memory_bytes": 362864640,
+    "log_bytes": 399649520,
+    "segments": 40,
+    "replica_behind": 4500
+   },
+   {
+    "second": 57.720831847,
+    "memory_bytes": 410042368,
+    "log_bytes": 281918599,
+    "segments": 42,
+    "replica_behind": 3500
+   },
+   {
+    "second": 58.728306763,
+    "memory_bytes": 394915840,
+    "log_bytes": 298177633,
+    "segments": 42,
+    "replica_behind": 4500
+   },
+   {
+    "second": 59.734807787,
+    "memory_bytes": 404647936,
+    "log_bytes": 314688998,
+    "segments": 42,
+    "replica_behind": 4000
+   },
+   {
+    "second": 60.773922873,
+    "memory_bytes": 362823680,
+    "log_bytes": 331901930,
+    "segments": 46,
+    "replica_behind": 6500
+   },
+   {
+    "second": 61.774959751,
+    "memory_bytes": 347717632,
+    "log_bytes": 281636641,
+    "segments": 54,
+    "replica_behind": 5000
+   },
+   {
+    "second": 62.80145019,
+    "memory_bytes": 353607680,
+    "log_bytes": 298577473,
+    "segments": 54,
+    "replica_behind": 4000
+   },
+   {
+    "second": 63.805458122,
+    "memory_bytes": 342679552,
+    "log_bytes": 315099706,
+    "segments": 54,
+    "replica_behind": 3500
+   },
+   {
+    "second": 64.809400603,
+    "memory_bytes": 340717568,
+    "log_bytes": 331763408,
+    "segments": 54,
+    "replica_behind": 4500
+   },
+   {
+    "second": 65.810309392,
+    "memory_bytes": 330756096,
+    "log_bytes": 348299608,
+    "segments": 54,
+    "replica_behind": 4500
+   },
+   {
+    "second": 66.811600002,
+    "memory_bytes": 370515968,
+    "log_bytes": 364952264,
+    "segments": 54,
+    "replica_behind": 4500
+   },
+   {
+    "second": 67.812370394,
+    "memory_bytes": 448667648,
+    "log_bytes": 381485891,
+    "segments": 54,
+    "replica_behind": 5000
+   },
+   {
+    "second": 68.812983095,
+    "memory_bytes": 428052480,
+    "log_bytes": 398020718,
+    "segments": 54,
+    "replica_behind": 5000
+   },
+   {
+    "second": 69.821658677,
+    "memory_bytes": 469094400,
+    "log_bytes": 280242182,
+    "segments": 58,
+    "replica_behind": 7000
+   },
+   {
+    "second": 70.843329006,
+    "memory_bytes": 344735744,
+    "log_bytes": 297055025,
+    "segments": 58,
+    "replica_behind": 3500
+   },
+   {
+    "second": 71.84485303700001,
+    "memory_bytes": 313008128,
+    "log_bytes": 313589381,
+    "segments": 58,
+    "replica_behind": 3500
+   },
+   {
+    "second": 72.845868219,
+    "memory_bytes": 381534208,
+    "log_bytes": 330250333,
+    "segments": 58,
+    "replica_behind": 5000
+   },
+   {
+    "second": 73.863491017,
+    "memory_bytes": 353124352,
+    "log_bytes": 346913841,
+    "segments": 58,
+    "replica_behind": 4000
+   },
+   {
+    "second": 74.864918155,
+    "memory_bytes": 355213312,
+    "log_bytes": 363574244,
+    "segments": 58,
+    "replica_behind": 4500
+   },
+   {
+    "second": 75.865660329,
+    "memory_bytes": 373682176,
+    "log_bytes": 380110014,
+    "segments": 58,
+    "replica_behind": 5000
+   },
+   {
+    "second": 76.866496872,
+    "memory_bytes": 395710464,
+    "log_bytes": 396625379,
+    "segments": 58,
+    "replica_behind": 6000
+   },
+   {
+    "second": 77.884340847,
+    "memory_bytes": 382238720,
+    "log_bytes": 278740185,
+    "segments": 64,
+    "replica_behind": 4500
+   },
+   {
+    "second": 78.88528238,
+    "memory_bytes": 328966144,
+    "log_bytes": 295550648,
+    "segments": 64,
+    "replica_behind": 2500
+   },
+   {
+    "second": 79.886884669,
+    "memory_bytes": 327585792,
+    "log_bytes": 312062856,
+    "segments": 64,
+    "replica_behind": 3000
+   },
+   {
+    "second": 80.888117674,
+    "memory_bytes": 357695488,
+    "log_bytes": 328590520,
+    "segments": 64,
+    "replica_behind": 3000
+   },
+   {
+    "second": 81.891170802,
+    "memory_bytes": 352858112,
+    "log_bytes": 278063827,
+    "segments": 72,
+    "replica_behind": 3500
+   },
+   {
+    "second": 82.89258192,
+    "memory_bytes": 372731904,
+    "log_bytes": 294583706,
+    "segments": 72,
+    "replica_behind": 3500
+   },
+   {
+    "second": 83.899268007,
+    "memory_bytes": 376598528,
+    "log_bytes": 311247068,
+    "segments": 72,
+    "replica_behind": 4000
+   },
+   {
+    "second": 84.901657871,
+    "memory_bytes": 396345344,
+    "log_bytes": 327769087,
+    "segments": 72,
+    "replica_behind": 4000
+   },
+   {
+    "second": 85.902583372,
+    "memory_bytes": 384475136,
+    "log_bytes": 344442885,
+    "segments": 72,
+    "replica_behind": 4000
+   },
+   {
+    "second": 86.904127533,
+    "memory_bytes": 477491200,
+    "log_bytes": 360822561,
+    "segments": 72,
+    "replica_behind": 4000
+   },
+   {
+    "second": 87.905034642,
+    "memory_bytes": 445108224,
+    "log_bytes": 377354198,
+    "segments": 72,
+    "replica_behind": 3500
+   },
+   {
+    "second": 88.906281711,
+    "memory_bytes": 339111936,
+    "log_bytes": 326810465,
+    "segments": 76,
+    "replica_behind": 4500
+   },
+   {
+    "second": 89.907170413,
+    "memory_bytes": 389185536,
+    "log_bytes": 343322403,
+    "segments": 76,
+    "replica_behind": 4500
+   },
+   {
+    "second": 90.920294928,
+    "memory_bytes": 368934912,
+    "log_bytes": 360128164,
+    "segments": 76,
+    "replica_behind": 5500
+   },
+   {
+    "second": 91.920962474,
+    "memory_bytes": 396115968,
+    "log_bytes": 376662781,
+    "segments": 76,
+    "replica_behind": 5500
+   },
+   {
+    "second": 92.921828408,
+    "memory_bytes": 436494336,
+    "log_bytes": 393180429,
+    "segments": 76,
+    "replica_behind": 5500
+   },
+   {
+    "second": 93.932910799,
+    "memory_bytes": 450310144,
+    "log_bytes": 409843740,
+    "segments": 76,
+    "replica_behind": 3000
+   },
+   {
+    "second": 94.936458722,
+    "memory_bytes": 480301056,
+    "log_bytes": 426503276,
+    "segments": 76,
+    "replica_behind": 3000
+   },
+   {
+    "second": 95.938838155,
+    "memory_bytes": 488189952,
+    "log_bytes": 443039368,
+    "segments": 76,
+    "replica_behind": 4500
+   },
+   {
+    "second": 96.95474745,
+    "memory_bytes": 483938304,
+    "log_bytes": 457766539,
+    "segments": 76,
+    "replica_behind": 500
+   },
+   {
+    "second": 97.982534456,
+    "memory_bytes": 383090688,
+    "log_bytes": 274062519,
+    "segments": 82,
+    "replica_behind": 1500
+   },
+   {
+    "second": 98.995434385,
+    "memory_bytes": 367001600,
+    "log_bytes": 291836214,
+    "segments": 82,
+    "replica_behind": 3000
+   },
+   {
+    "second": 99.9960088,
+    "memory_bytes": 347578368,
+    "log_bytes": 308485443,
+    "segments": 82,
+    "replica_behind": 4000
+   },
+   {
+    "second": 101.01177443,
+    "memory_bytes": 346316800,
+    "log_bytes": 325298161,
+    "segments": 82,
+    "replica_behind": 5000
+   },
+   {
+    "second": 102.012567416,
+    "memory_bytes": 382062592,
+    "log_bytes": 274611568,
+    "segments": 90,
+    "replica_behind": 5000
+   },
+   {
+    "second": 103.013243555,
+    "memory_bytes": 381124608,
+    "log_bytes": 291124182,
+    "segments": 90,
+    "replica_behind": 5000
+   },
+   {
+    "second": 104.014104326,
+    "memory_bytes": 404561920,
+    "log_bytes": 307648653,
+    "segments": 90,
+    "replica_behind": 5000
+   },
+   {
+    "second": 105.015274351,
+    "memory_bytes": 380956672,
+    "log_bytes": 324172498,
+    "segments": 90,
+    "replica_behind": 5000
+   },
+   {
+    "second": 106.078207195,
+    "memory_bytes": 466374656,
+    "log_bytes": 274612802,
+    "segments": 94,
+    "replica_behind": 13500
+   },
+   {
+    "second": 107.135554541,
+    "memory_bytes": 347426816,
+    "log_bytes": 292098652,
+    "segments": 94,
+    "replica_behind": 7000
+   },
+   {
+    "second": 108.136688929,
+    "memory_bytes": 384262144,
+    "log_bytes": 308624020,
+    "segments": 94,
+    "replica_behind": 2000
+   },
+   {
+    "second": 109.13783188,
+    "memory_bytes": 367685632,
+    "log_bytes": 325160220,
+    "segments": 94,
+    "replica_behind": 5000
+   },
+   {
+    "second": 110.143686389,
+    "memory_bytes": 371818496,
+    "log_bytes": 341399817,
+    "segments": 94,
+    "replica_behind": 2000
+   },
+   {
+    "second": 111.146341143,
+    "memory_bytes": 396890112,
+    "log_bytes": 358346503,
+    "segments": 94,
+    "replica_behind": 5500
+   },
+   {
+    "second": 112.168230544,
+    "memory_bytes": 404295680,
+    "log_bytes": 375005835,
+    "segments": 94,
+    "replica_behind": 3000
+   },
+   {
+    "second": 113.169454704,
+    "memory_bytes": 388907008,
+    "log_bytes": 391805959,
+    "segments": 94,
+    "replica_behind": 5500
+   },
+   {
+    "second": 114.170513776,
+    "memory_bytes": 408322048,
+    "log_bytes": 273779975,
+    "segments": 98,
+    "replica_behind": 16000
+   },
+   {
+    "second": 115.171079991,
+    "memory_bytes": 325238784,
+    "log_bytes": 290452443,
+    "segments": 98,
+    "replica_behind": 5500
+   },
+   {
+    "second": 116.172580408,
+    "memory_bytes": 347648000,
+    "log_bytes": 306975974,
+    "segments": 98,
+    "replica_behind": 7500
+   },
+   {
+    "second": 117.190422202,
+    "memory_bytes": 394338304,
+    "log_bytes": 323363501,
+    "segments": 98,
+    "replica_behind": 4500
+   },
+   {
+    "second": 118.20987564,
+    "memory_bytes": 389775360,
+    "log_bytes": 273374415,
+    "segments": 100,
+    "replica_behind": 4500
+   },
+   {
+    "second": 119.211181472,
+    "memory_bytes": 395751424,
+    "log_bytes": 289897365,
+    "segments": 100,
+    "replica_behind": 5500
+   },
+   {
+    "second": 120.21214907,
+    "memory_bytes": 450158592,
+    "log_bytes": 306563765,
+    "segments": 100,
+    "replica_behind": 3500
+   },
+   {
+    "second": 121.273076885,
+    "memory_bytes": 402284544,
+    "log_bytes": 324059539,
+    "segments": 100,
+    "replica_behind": 5500
+   },
+   {
+    "second": 122.273762224,
+    "memory_bytes": 425156608,
+    "log_bytes": 273374722,
+    "segments": 108,
+    "replica_behind": 5500
+   },
+   {
+    "second": 123.274814362,
+    "memory_bytes": 454230016,
+    "log_bytes": 289886525,
+    "segments": 108,
+    "replica_behind": 5500
+   },
+   {
+    "second": 124.276799647,
+    "memory_bytes": 446586880,
+    "log_bytes": 306279846,
+    "segments": 108,
+    "replica_behind": 4500
+   },
+   {
+    "second": 125.278455377,
+    "memory_bytes": 461230080,
+    "log_bytes": 322952529,
+    "segments": 112,
+    "replica_behind": 5000
+   },
+   {
+    "second": 126.279265779,
+    "memory_bytes": 397283328,
+    "log_bytes": 339606690,
+    "segments": 112,
+    "replica_behind": 5000
+   },
+   {
+    "second": 127.302467935,
+    "memory_bytes": 418144256,
+    "log_bytes": 356408013,
+    "segments": 112,
+    "replica_behind": 6500
+   },
+   {
+    "second": 128.32774295,
+    "memory_bytes": 441913344,
+    "log_bytes": 373480244,
+    "segments": 112,
+    "replica_behind": 6000
+   },
+   {
+    "second": 129.328742341,
+    "memory_bytes": 404430848,
+    "log_bytes": 390016621,
+    "segments": 112,
+    "replica_behind": 7000
+   },
+   {
+    "second": 130.34076792,
+    "memory_bytes": 436772864,
+    "log_bytes": 405984857,
+    "segments": 112,
+    "replica_behind": 1000
+   },
+   {
+    "second": 131.342308604,
+    "memory_bytes": 436912128,
+    "log_bytes": 423202340,
+    "segments": 112,
+    "replica_behind": 4500
+   },
+   {
+    "second": 132.366943134,
+    "memory_bytes": 498118656,
+    "log_bytes": 439737741,
+    "segments": 112,
+    "replica_behind": 3500
+   },
+   {
+    "second": 133.36823097,
+    "memory_bytes": 460996608,
+    "log_bytes": 456663293,
+    "segments": 112,
+    "replica_behind": 5000
+   },
+   {
+    "second": 134.405373628,
+    "memory_bytes": 408588288,
+    "log_bytes": 339482386,
+    "segments": 116,
+    "replica_behind": 3000
+   },
+   {
+    "second": 135.406938342,
+    "memory_bytes": 381222912,
+    "log_bytes": 356016760,
+    "segments": 116,
+    "replica_behind": 4500
+   },
+   {
+    "second": 136.414885421,
+    "memory_bytes": 359493632,
+    "log_bytes": 372665795,
+    "segments": 116,
+    "replica_behind": 19500
+   },
+   {
+    "second": 137.416288752,
+    "memory_bytes": 403247104,
+    "log_bytes": 389190670,
+    "segments": 116,
+    "replica_behind": 14000
+   },
+   {
+    "second": 138.416952124,
+    "memory_bytes": 396976128,
+    "log_bytes": 271293610,
+    "segments": 118,
+    "replica_behind": 5000
+   },
+   {
+    "second": 139.418340038,
+    "memory_bytes": 428720128,
+    "log_bytes": 287785082,
+    "segments": 118,
+    "replica_behind": 7500
+   },
+   {
+    "second": 140.419065754,
+    "memory_bytes": 470171648,
+    "log_bytes": 304341964,
+    "segments": 118,
+    "replica_behind": 4000
+   },
+   {
+    "second": 141.421698265,
+    "memory_bytes": 476602368,
+    "log_bytes": 321009670,
+    "segments": 118,
+    "replica_behind": 5500
+   },
+   {
+    "second": 142.422713862,
+    "memory_bytes": 463716352,
+    "log_bytes": 337381419,
+    "segments": 122,
+    "replica_behind": 7000
+   },
+   {
+    "second": 143.437920038,
+    "memory_bytes": 401539072,
+    "log_bytes": 286998358,
+    "segments": 130,
+    "replica_behind": 5500
+   },
+   {
+    "second": 144.439461183,
+    "memory_bytes": 383107072,
+    "log_bytes": 303671917,
+    "segments": 130,
+    "replica_behind": 4500
+   },
+   {
+    "second": 145.473063111,
+    "memory_bytes": 393371648,
+    "log_bytes": 320344022,
+    "segments": 130,
+    "replica_behind": 4000
+   },
+   {
+    "second": 146.486997311,
+    "memory_bytes": 399663104,
+    "log_bytes": 337406493,
+    "segments": 130,
+    "replica_behind": 5500
+   },
+   {
+    "second": 147.509370559,
+    "memory_bytes": 416964608,
+    "log_bytes": 354344015,
+    "segments": 130,
+    "replica_behind": 4500
+   },
+   {
+    "second": 148.510121729,
+    "memory_bytes": 427651072,
+    "log_bytes": 371016797,
+    "segments": 130,
+    "replica_behind": 4500
+   },
+   {
+    "second": 149.511638766,
+    "memory_bytes": 395886592,
+    "log_bytes": 387539323,
+    "segments": 130,
+    "replica_behind": 4500
+   },
+   {
+    "second": 150.519483698,
+    "memory_bytes": 439300096,
+    "log_bytes": 403512744,
+    "segments": 130,
+    "replica_behind": 3000
+   },
+   {
+    "second": 151.520165501,
+    "memory_bytes": 356302848,
+    "log_bytes": 286317507,
+    "segments": 134,
+    "replica_behind": 5500
+   },
+   {
+    "second": 152.521520795,
+    "memory_bytes": 372670464,
+    "log_bytes": 302853340,
+    "segments": 134,
+    "replica_behind": 5500
+   },
+   {
+    "second": 153.522706375,
+    "memory_bytes": 355459072,
+    "log_bytes": 319368699,
+    "segments": 134,
+    "replica_behind": 6000
+   },
+   {
+    "second": 154.552575894,
+    "memory_bytes": 405491712,
+    "log_bytes": 336314685,
+    "segments": 134,
+    "replica_behind": 4000
+   },
+   {
+    "second": 155.576635658,
+    "memory_bytes": 413159424,
+    "log_bytes": 353262801,
+    "segments": 134,
+    "replica_behind": 5500
+   },
+   {
+    "second": 156.596169554,
+    "memory_bytes": 423849984,
+    "log_bytes": 370050266,
+    "segments": 134,
+    "replica_behind": 6000
+   },
+   {
+    "second": 157.615965551,
+    "memory_bytes": 456437760,
+    "log_bytes": 386995343,
+    "segments": 134,
+    "replica_behind": 5000
+   },
+   {
+    "second": 158.619122474,
+    "memory_bytes": 416468992,
+    "log_bytes": 269103557,
+    "segments": 136,
+    "replica_behind": 4500
+   },
+   {
+    "second": 159.620303676,
+    "memory_bytes": 474238976,
+    "log_bytes": 285757382,
+    "segments": 136,
+    "replica_behind": 5000
+   },
+   {
+    "second": 160.621119982,
+    "memory_bytes": 482750464,
+    "log_bytes": 302283335,
+    "segments": 136,
+    "replica_behind": 4000
+   },
+   {
+    "second": 161.716506534,
+    "memory_bytes": 488112128,
+    "log_bytes": 320322196,
+    "segments": 140,
+    "replica_behind": 12000
+   },
+   {
+    "second": 162.718074606,
+    "memory_bytes": 408121344,
+    "log_bytes": 269658311,
+    "segments": 148,
+    "replica_behind": 3000
+   },
+   {
+    "second": 163.769369482,
+    "memory_bytes": 416235520,
+    "log_bytes": 287141705,
+    "segments": 148,
+    "replica_behind": 4000
+   },
+   {
+    "second": 164.783719674,
+    "memory_bytes": 403247104,
+    "log_bytes": 303807302,
+    "segments": 148,
+    "replica_behind": 5000
+   },
+   {
+    "second": 165.806514762,
+    "memory_bytes": 460771328,
+    "log_bytes": 320343804,
+    "segments": 148,
+    "replica_behind": 5500
+   },
+   {
+    "second": 166.808446908,
+    "memory_bytes": 453562368,
+    "log_bytes": 336995859,
+    "segments": 148,
+    "replica_behind": 3000
+   },
+   {
+    "second": 167.809571331,
+    "memory_bytes": 456044544,
+    "log_bytes": 353804973,
+    "segments": 148,
+    "replica_behind": 4500
+   },
+   {
+    "second": 168.810301,
+    "memory_bytes": 506568704,
+    "log_bytes": 370339733,
+    "segments": 148,
+    "replica_behind": 4500
+   },
+   {
+    "second": 169.811261957,
+    "memory_bytes": 479416320,
+    "log_bytes": 386989437,
+    "segments": 148,
+    "replica_behind": 5000
+   },
+   {
+    "second": 170.81191334,
+    "memory_bytes": 426553344,
+    "log_bytes": 336307960,
+    "segments": 152,
+    "replica_behind": 5000
+   },
+   {
+    "second": 171.812680493,
+    "memory_bytes": 363626496,
+    "log_bytes": 352841133,
+    "segments": 152,
+    "replica_behind": 5000
+   },
+   {
+    "second": 172.814189967,
+    "memory_bytes": 414523392,
+    "log_bytes": 369366284,
+    "segments": 152,
+    "replica_behind": 5000
+   },
+   {
+    "second": 173.834616385,
+    "memory_bytes": 395079680,
+    "log_bytes": 385336693,
+    "segments": 152,
+    "replica_behind": 4500
+   },
+   {
+    "second": 174.836831917,
+    "memory_bytes": 447389696,
+    "log_bytes": 402690257,
+    "segments": 152,
+    "replica_behind": 3000
+   },
+   {
+    "second": 175.839666134,
+    "memory_bytes": 475656192,
+    "log_bytes": 419363246,
+    "segments": 152,
+    "replica_behind": 3500
+   },
+   {
+    "second": 176.889381079,
+    "memory_bytes": 471851008,
+    "log_bytes": 436705350,
+    "segments": 152,
+    "replica_behind": 8500
+   },
+   {
+    "second": 177.90023229,
+    "memory_bytes": 487837696,
+    "log_bytes": 453375258,
+    "segments": 152,
+    "replica_behind": 9000
+   },
+   {
+    "second": 178.905078341,
+    "memory_bytes": 530554880,
+    "log_bytes": 469359861,
+    "segments": 152,
+    "replica_behind": 5500
+   },
+   {
+    "second": 179.90661676,
+    "memory_bytes": 439087104,
+    "log_bytes": 284932626,
+    "segments": 158,
+    "replica_behind": 4500
+   },
+   {
+    "second": 180.907588983,
+    "memory_bytes": 382676992,
+    "log_bytes": 301461953,
+    "segments": 158,
+    "replica_behind": 4500
+   },
+   {
+    "second": 181.925378608,
+    "memory_bytes": 385191936,
+    "log_bytes": 318273004,
+    "segments": 158,
+    "replica_behind": 5000
+   },
+   {
+    "second": 182.926223159,
+    "memory_bytes": 395632640,
+    "log_bytes": 334790652,
+    "segments": 158,
+    "replica_behind": 5500
+   },
+   {
+    "second": 183.927582992,
+    "memory_bytes": 410370048,
+    "log_bytes": 284255882,
+    "segments": 166,
+    "replica_behind": 5500
+   },
+   {
+    "second": 184.928117066,
+    "memory_bytes": 476819456,
+    "log_bytes": 300627357,
+    "segments": 166,
+    "replica_behind": 4000
+   },
+   {
+    "second": 185.960526096,
+    "memory_bytes": 435318784,
+    "log_bytes": 317726788,
+    "segments": 166,
+    "replica_behind": 4500
+   },
+   {
+    "second": 186.961751982,
+    "memory_bytes": 505454592,
+    "log_bytes": 334383474,
+    "segments": 166,
+    "replica_behind": 5000
+   },
+   {
+    "second": 187.96260691,
+    "memory_bytes": 391086080,
+    "log_bytes": 283705339,
+    "segments": 170,
+    "replica_behind": 5000
+   },
+   {
+    "second": 188.963353953,
+    "memory_bytes": 388206592,
+    "log_bytes": 300241308,
+    "segments": 170,
+    "replica_behind": 5000
+   },
+   {
+    "second": 189.964328484,
+    "memory_bytes": 426962944,
+    "log_bytes": 316752968,
+    "segments": 170,
+    "replica_behind": 5000
+   },
+   {
+    "second": 190.965113206,
+    "memory_bytes": 407830528,
+    "log_bytes": 333286963,
+    "segments": 170,
+    "replica_behind": 5000
+   },
+   {
+    "second": 191.97293408,
+    "memory_bytes": 406351872,
+    "log_bytes": 349958478,
+    "segments": 170,
+    "replica_behind": 5500
+   },
+   {
+    "second": 192.974528674,
+    "memory_bytes": 423972864,
+    "log_bytes": 366473215,
+    "segments": 170,
+    "replica_behind": 5500
+   },
+   {
+    "second": 193.975547855,
+    "memory_bytes": 490577920,
+    "log_bytes": 382999425,
+    "segments": 170,
+    "replica_behind": 5500
+   },
+   {
+    "second": 194.97614021,
+    "memory_bytes": 462880768,
+    "log_bytes": 399520739,
+    "segments": 170,
+    "replica_behind": 5500
+   },
+   {
+    "second": 195.977052512,
+    "memory_bytes": 479186944,
+    "log_bytes": 416195027,
+    "segments": 170,
+    "replica_behind": 5500
+   },
+   {
+    "second": 196.981426476,
+    "memory_bytes": 526192640,
+    "log_bytes": 432713394,
+    "segments": 170,
+    "replica_behind": 3500
+   },
+   {
+    "second": 198.028770014,
+    "memory_bytes": 538095616,
+    "log_bytes": 449617253,
+    "segments": 170,
+    "replica_behind": 4000
+   },
+   {
+    "second": 199.051534092,
+    "memory_bytes": 420827136,
+    "log_bytes": 331763635,
+    "segments": 174,
+    "replica_behind": 3500
+   },
+   {
+    "second": 200.057226876,
+    "memory_bytes": 428257280,
+    "log_bytes": 281907012,
+    "segments": 176,
+    "replica_behind": 4500
+   },
+   {
+    "second": 201.058929997,
+    "memory_bytes": 415293440,
+    "log_bytes": 298443559,
+    "segments": 176,
+    "replica_behind": 4500
+   },
+   {
+    "second": 202.060408097,
+    "memory_bytes": 432164864,
+    "log_bytes": 314977564,
+    "segments": 176,
+    "replica_behind": 4000
+   },
+   {
+    "second": 203.060982383,
+    "memory_bytes": 441679872,
+    "log_bytes": 331489189,
+    "segments": 176,
+    "replica_behind": 4500
+   },
+   {
+    "second": 204.061686261,
+    "memory_bytes": 434593792,
+    "log_bytes": 280948840,
+    "segments": 184,
+    "replica_behind": 5000
+   },
+   {
+    "second": 205.07049334,
+    "memory_bytes": 495820800,
+    "log_bytes": 297613895,
+    "segments": 184,
+    "replica_behind": 5000
+   },
+   {
+    "second": 206.071464041,
+    "memory_bytes": 488345600,
+    "log_bytes": 314007018,
+    "segments": 184,
+    "replica_behind": 4500
+   },
+   {
+    "second": 207.07237955,
+    "memory_bytes": 577028096,
+    "log_bytes": 330663193,
+    "segments": 184,
+    "replica_behind": 5500
+   },
+   {
+    "second": 208.07364572,
+    "memory_bytes": 513908736,
+    "log_bytes": 279978201,
+    "segments": 188,
+    "replica_behind": 4500
+   },
+   {
+    "second": 209.074480376,
+    "memory_bytes": 502038528,
+    "log_bytes": 296513604,
+    "segments": 188,
+    "replica_behind": 5500
+   },
+   {
+    "second": 210.075040753,
+    "memory_bytes": 442998784,
+    "log_bytes": 313027240,
+    "segments": 188,
+    "replica_behind": 6000
+   },
+   {
+    "second": 211.093545248,
+    "memory_bytes": 439508992,
+    "log_bytes": 329563494,
+    "segments": 188,
+    "replica_behind": 4500
+   },
+   {
+    "second": 212.107665262,
+    "memory_bytes": 489259008,
+    "log_bytes": 346235319,
+    "segments": 188,
+    "replica_behind": 5500
+   },
+   {
+    "second": 213.109084333,
+    "memory_bytes": 469909504,
+    "log_bytes": 363133823,
+    "segments": 188,
+    "replica_behind": 10500
+   },
+   {
+    "second": 214.110473369,
+    "memory_bytes": 493379584,
+    "log_bytes": 379684498,
+    "segments": 188,
+    "replica_behind": 4500
+   },
+   {
+    "second": 215.125065512,
+    "memory_bytes": 492052480,
+    "log_bytes": 395799855,
+    "segments": 188,
+    "replica_behind": 2500
+   },
+   {
+    "second": 216.12581243,
+    "memory_bytes": 491638784,
+    "log_bytes": 278602677,
+    "segments": 192,
+    "replica_behind": 5500
+   },
+   {
+    "second": 217.127057805,
+    "memory_bytes": 445476864,
+    "log_bytes": 295123929,
+    "segments": 192,
+    "replica_behind": 5500
+   },
+   {
+    "second": 218.127855733,
+    "memory_bytes": 398934016,
+    "log_bytes": 311788271,
+    "segments": 192,
+    "replica_behind": 5500
+   },
+   {
+    "second": 219.129364776,
+    "memory_bytes": 405528576,
+    "log_bytes": 328324525,
+    "segments": 192,
+    "replica_behind": 6000
+   },
+   {
+    "second": 220.13080854,
+    "memory_bytes": 445542400,
+    "log_bytes": 277642921,
+    "segments": 194,
+    "replica_behind": 5500
+   },
+   {
+    "second": 221.131609308,
+    "memory_bytes": 479117312,
+    "log_bytes": 294176561,
+    "segments": 194,
+    "replica_behind": 6000
+   },
+   {
+    "second": 222.157173998,
+    "memory_bytes": 488177664,
+    "log_bytes": 310573744,
+    "segments": 194,
+    "replica_behind": 13000
+   },
+   {
+    "second": 223.170222783,
+    "memory_bytes": 471310336,
+    "log_bytes": 327773720,
+    "segments": 194,
+    "replica_behind": 4500
+   },
+   {
+    "second": 224.170894666,
+    "memory_bytes": 498286592,
+    "log_bytes": 277226959,
+    "segments": 202,
+    "replica_behind": 5500
+   },
+   {
+    "second": 225.171864001,
+    "memory_bytes": 482721792,
+    "log_bytes": 293761315,
+    "segments": 202,
+    "replica_behind": 6000
+   },
+   {
+    "second": 226.176769746,
+    "memory_bytes": 522346496,
+    "log_bytes": 310284846,
+    "segments": 202,
+    "replica_behind": 5500
+   },
+   {
+    "second": 227.177421702,
+    "memory_bytes": 498765824,
+    "log_bytes": 326810377,
+    "segments": 206,
+    "replica_behind": 5500
+   },
+   {
+    "second": 228.178814226,
+    "memory_bytes": 437829632,
+    "log_bytes": 343471306,
+    "segments": 206,
+    "replica_behind": 6000
+   },
+   {
+    "second": 229.182780546,
+    "memory_bytes": 519888896,
+    "log_bytes": 359881474,
+    "segments": 206,
+    "replica_behind": 5500
+   },
+   {
+    "second": 230.185553015,
+    "memory_bytes": 449777664,
+    "log_bytes": 376522108,
+    "segments": 206,
+    "replica_behind": 3000
+   },
+   {
+    "second": 231.189831974,
+    "memory_bytes": 512438272,
+    "log_bytes": 393192953,
+    "segments": 206,
+    "replica_behind": 3500
+   },
+   {
+    "second": 232.190963224,
+    "memory_bytes": 479662080,
+    "log_bytes": 409728321,
+    "segments": 206,
+    "replica_behind": 3500
+   },
+   {
+    "second": 233.192083263,
+    "memory_bytes": 534982656,
+    "log_bytes": 426240113,
+    "segments": 206,
+    "replica_behind": 1500
+   },
+   {
+    "second": 234.200350537,
+    "memory_bytes": 554663936,
+    "log_bytes": 442766249,
+    "segments": 206,
+    "replica_behind": 3000
+   },
+   {
+    "second": 235.216128953,
+    "memory_bytes": 568999936,
+    "log_bytes": 458609876,
+    "segments": 206,
+    "replica_behind": 1000
+   },
+   {
+    "second": 236.217597969,
+    "memory_bytes": 521744384,
+    "log_bytes": 274612109,
+    "segments": 210,
+    "replica_behind": 8500
+   },
+   {
+    "second": 237.218642946,
+    "memory_bytes": 447291392,
+    "log_bytes": 291137962,
+    "segments": 210,
+    "replica_behind": 4500
+   },
+   {
+    "second": 238.219884778,
+    "memory_bytes": 433565696,
+    "log_bytes": 307798045,
+    "segments": 210,
+    "replica_behind": 7500
+   },
+   {
+    "second": 239.220959088,
+    "memory_bytes": 471748608,
+    "log_bytes": 324333933,
+    "segments": 210,
+    "replica_behind": 5500
+   },
+   {
+    "second": 240.241611235,
+    "memory_bytes": 440872960,
+    "log_bytes": 273785584,
+    "segments": 212,
+    "replica_behind": 5500
+   },
+   {
+    "second": 241.243089229,
+    "memory_bytes": 527171584,
+    "log_bytes": 290455035,
+    "segments": 212,
+    "replica_behind": 3500
+   },
+   {
+    "second": 242.286859249,
+    "memory_bytes": 461090816,
+    "log_bytes": 307625596,
+    "segments": 212,
+    "replica_behind": 4500
+   },
+   {
+    "second": 243.328963834,
+    "memory_bytes": 501317632,
+    "log_bytes": 325015326,
+    "segments": 212,
+    "replica_behind": 5000
+   },
+   {
+    "second": 244.375830441,
+    "memory_bytes": 572149760,
+    "log_bytes": 275025202,
+    "segments": 224,
+    "replica_behind": 5000
+   },
+   {
+    "second": 245.377331103,
+    "memory_bytes": 414752768,
+    "log_bytes": 291559607,
+    "segments": 224,
+    "replica_behind": 5500
+   },
+   {
+    "second": 246.378466424,
+    "memory_bytes": 428113920,
+    "log_bytes": 308208488,
+    "segments": 224,
+    "replica_behind": 6000
+   },
+   {
+    "second": 247.379217449,
+    "memory_bytes": 470589440,
+    "log_bytes": 324733434,
+    "segments": 224,
+    "replica_behind": 6500
+   },
+   {
+    "second": 248.39519464,
+    "memory_bytes": 476790784,
+    "log_bytes": 341397459,
+    "segments": 224,
+    "replica_behind": 6000
+   },
+   {
+    "second": 249.396089361,
+    "memory_bytes": 474632192,
+    "log_bytes": 358066828,
+    "segments": 224,
+    "replica_behind": 4000
+   },
+   {
+    "second": 250.426780551,
+    "memory_bytes": 499040256,
+    "log_bytes": 374998769,
+    "segments": 224,
+    "replica_behind": 5500
+   },
+   {
+    "second": 251.427576295,
+    "memory_bytes": 499818496,
+    "log_bytes": 391528041,
+    "segments": 224,
+    "replica_behind": 5500
+   },
+   {
+    "second": 252.428129443,
+    "memory_bytes": 509976576,
+    "log_bytes": 408201490,
+    "segments": 224,
+    "replica_behind": 6500
+   },
+   {
+    "second": 253.4378652,
+    "memory_bytes": 534106112,
+    "log_bytes": 424714718,
+    "segments": 224,
+    "replica_behind": 5500
+   },
+   {
+    "second": 254.442379037,
+    "memory_bytes": 554041344,
+    "log_bytes": 441388277,
+    "segments": 224,
+    "replica_behind": 4000
+   },
+   {
+    "second": 255.443201581,
+    "memory_bytes": 597557248,
+    "log_bytes": 323508291,
+    "segments": 228,
+    "replica_behind": 3500
+   },
+   {
+    "second": 256.443872387,
+    "memory_bytes": 455348224,
+    "log_bytes": 340020067,
+    "segments": 228,
+    "replica_behind": 3500
+   },
+   {
+    "second": 257.47866064,
+    "memory_bytes": 484818944,
+    "log_bytes": 357232840,
+    "segments": 228,
+    "replica_behind": 6000
+   },
+   {
+    "second": 258.479402386,
+    "memory_bytes": 490799104,
+    "log_bytes": 373766013,
+    "segments": 228,
+    "replica_behind": 6000
+   },
+   {
+    "second": 259.480082853,
+    "memory_bytes": 504782848,
+    "log_bytes": 390291164,
+    "segments": 228,
+    "replica_behind": 6000
+   },
+   {
+    "second": 260.481152787,
+    "memory_bytes": 503046144,
+    "log_bytes": 272409045,
+    "segments": 230,
+    "replica_behind": 8500
+   },
+   {
+    "second": 261.56551621,
+    "memory_bytes": 507527168,
+    "log_bytes": 289071755,
+    "segments": 230,
+    "replica_behind": 3000
+   },
+   {
+    "second": 262.58013567,
+    "memory_bytes": 553156608,
+    "log_bytes": 306295305,
+    "segments": 230,
+    "replica_behind": 3000
+   },
+   {
+    "second": 263.627496537,
+    "memory_bytes": 575025152,
+    "log_bytes": 323224599,
+    "segments": 230,
+    "replica_behind": 4500
+   },
+   {
+    "second": 264.650352931,
+    "memory_bytes": 529711104,
+    "log_bytes": 273924366,
+    "segments": 242,
+    "replica_behind": 6500
+   },
+   {
+    "second": 265.651651952,
+    "memory_bytes": 451497984,
+    "log_bytes": 290597834,
+    "segments": 242,
+    "replica_behind": 3000
+   },
+   {
+    "second": 266.677172339,
+    "memory_bytes": 441683968,
+    "log_bytes": 307522289,
+    "segments": 242,
+    "replica_behind": 5500
+   },
+   {
+    "second": 267.678352217,
+    "memory_bytes": 485384192,
+    "log_bytes": 324197234,
+    "segments": 242,
+    "replica_behind": 6000
+   },
+   {
+    "second": 268.679074426,
+    "memory_bytes": 474767360,
+    "log_bytes": 340730847,
+    "segments": 242,
+    "replica_behind": 6000
+   },
+   {
+    "second": 269.68009516,
+    "memory_bytes": 490512384,
+    "log_bytes": 357243461,
+    "segments": 242,
+    "replica_behind": 6000
+   },
+   {
+    "second": 270.68113089,
+    "memory_bytes": 557395968,
+    "log_bytes": 373767932,
+    "segments": 242,
+    "replica_behind": 6000
+   },
+   {
+    "second": 271.682303548,
+    "memory_bytes": 509153280,
+    "log_bytes": 390291777,
+    "segments": 242,
+    "replica_behind": 3000
+   },
+   {
+    "second": 272.683019027,
+    "memory_bytes": 537141248,
+    "log_bytes": 406774196,
+    "segments": 243,
+    "replica_behind": 7000
+   },
+   {
+    "second": 273.684402409,
+    "memory_bytes": 497414144,
+    "log_bytes": 288930023,
+    "segments": 246,
+    "replica_behind": 5500
+   },
+   {
+    "second": 274.695820056,
+    "memory_bytes": 505823232,
+    "log_bytes": 305184729,
+    "segments": 246,
+    "replica_behind": 1500
+   },
+   {
+    "second": 275.699043494,
+    "memory_bytes": 500871168,
+    "log_bytes": 322132619,
+    "segments": 246,
+    "replica_behind": 5500
+   },
+   {
+    "second": 276.716540386,
+    "memory_bytes": 478711808,
+    "log_bytes": 338507671,
+    "segments": 246,
+    "replica_behind": 2500
+   },
+   {
+    "second": 277.724273403,
+    "memory_bytes": 496046080,
+    "log_bytes": 355320254,
+    "segments": 246,
+    "replica_behind": 4000
+   },
+   {
+    "second": 278.813222414,
+    "memory_bytes": 526827520,
+    "log_bytes": 373780672,
+    "segments": 246,
+    "replica_behind": 9000
+   },
+   {
+    "second": 279.814085499,
+    "memory_bytes": 541020160,
+    "log_bytes": 390292737,
+    "segments": 246,
+    "replica_behind": 5000
+   },
+   {
+    "second": 280.830717467,
+    "memory_bytes": 495300608,
+    "log_bytes": 405841017,
+    "segments": 248,
+    "replica_behind": 5000
+   },
+   {
+    "second": 281.831553782,
+    "memory_bytes": 469450752,
+    "log_bytes": 289208236,
+    "segments": 252,
+    "replica_behind": 7000
+   },
+   {
+    "second": 282.839271157,
+    "memory_bytes": 468955136,
+    "log_bytes": 305319568,
+    "segments": 252,
+    "replica_behind": 1000
+   },
+   {
+    "second": 283.842085927,
+    "memory_bytes": 478961664,
+    "log_bytes": 322395310,
+    "segments": 252,
+    "replica_behind": 3000
+   },
+   {
+    "second": 284.843288919,
+    "memory_bytes": 488947712,
+    "log_bytes": 271719387,
+    "segments": 260,
+    "replica_behind": 3500
+   },
+   {
+    "second": 285.845366763,
+    "memory_bytes": 516927488,
+    "log_bytes": 288392377,
+    "segments": 260,
+    "replica_behind": 4000
+   },
+   {
+    "second": 286.846036261,
+    "memory_bytes": 508952576,
+    "log_bytes": 304907539,
+    "segments": 260,
+    "replica_behind": 3000
+   },
+   {
+    "second": 287.847228107,
+    "memory_bytes": 583131136,
+    "log_bytes": 321440996,
+    "segments": 260,
+    "replica_behind": 3500
+   },
+   {
+    "second": 288.856827432,
+    "memory_bytes": 503209984,
+    "log_bytes": 335912295,
+    "segments": 260,
+    "replica_behind": 4000
+   },
+   {
+    "second": 289.858386943,
+    "memory_bytes": 527106048,
+    "log_bytes": 354625544,
+    "segments": 260,
+    "replica_behind": 4500
+   },
+   {
+    "second": 290.911565444,
+    "memory_bytes": 558817280,
+    "log_bytes": 370737129,
+    "segments": 260,
+    "replica_behind": 16000
+   },
+   {
+    "second": 291.913274657,
+    "memory_bytes": 551555072,
+    "log_bytes": 321146317,
+    "segments": 264,
+    "replica_behind": 13000
+   },
+   {
+    "second": 292.913986282,
+    "memory_bytes": 535089152,
+    "log_bytes": 337955439,
+    "segments": 264,
+    "replica_behind": 5000
+   },
+   {
+    "second": 293.915466457,
+    "memory_bytes": 505532416,
+    "log_bytes": 354481196,
+    "segments": 264,
+    "replica_behind": 3000
+   },
+   {
+    "second": 294.94501576,
+    "memory_bytes": 501170176,
+    "log_bytes": 371553142,
+    "segments": 264,
+    "replica_behind": 3000
+   },
+   {
+    "second": 295.950492492,
+    "memory_bytes": 526716928,
+    "log_bytes": 387676879,
+    "segments": 264,
+    "replica_behind": 5000
+   },
+   {
+    "second": 296.965174276,
+    "memory_bytes": 546603008,
+    "log_bytes": 404333396,
+    "segments": 264,
+    "replica_behind": 2500
+   },
+   {
+    "second": 297.966168061,
+    "memory_bytes": 580579328,
+    "log_bytes": 421413285,
+    "segments": 264,
+    "replica_behind": 4000
+   },
+   {
+    "second": 298.967091412,
+    "memory_bytes": 546541568,
+    "log_bytes": 437949254,
+    "segments": 264,
+    "replica_behind": 4500
+   },
+   {
+    "second": 299.968420956,
+    "memory_bytes": 600031232,
+    "log_bytes": 454598549,
+    "segments": 264,
+    "replica_behind": 5000
+   }
+  ]
+ },
+ "when": "2026-12-26T13:53:31.909933035Z"
+}
