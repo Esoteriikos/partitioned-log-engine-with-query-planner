@@ -50,7 +50,7 @@ type Weights [Units]float64
 // Actions runner (AMD EPYC, 4 threads) and recorded in results/cost.json. A
 // slower machine takes longer for all of them, so the order of two estimates
 // holds even where their size does not.
-var Measured = Weights{0, 414, 0, 7.2, 33.6, 1.29, 0.94, 84.6}
+var Measured = Weights{0, 309, 0, 5.92, 22.8, 1.13, 0.76, 77.5}
 
 // Time turns work into a duration.
 func (c Weights) Time(w Work) time.Duration {

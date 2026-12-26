@@ -107,6 +107,44 @@ Skipping is worth 19 to 125 times on exact values and 1.4 to 3 times on ranges o
 
 The cost of checking a footer has since been cut. Over 1,200 small segments, a query that a bitmap rules out went from 1.1 ms to 0.15 ms, one that a Bloom filter rules out from 1.4 to 0.33 ms, and one that a smallest or largest value rules out from 1.7 to 0.11 ms.
 
+## What each index is worth
+
+The same lines went into five stores: one with everything, one without each kind of index in turn, and one with none. Partition pruning was turned off for a sixth. All had to give the same answers. Median time of 15 runs, in ms, for the questions where leaving something out matters most:
+
+| Left out | Question | With everything | Without it | Factor |
+|---|---|--:|--:|--:|
+| Bloom filters | Request id never seen, generated | 0.37 | 58.4 | 158 |
+| Bloom filters | Path never seen, access log | 2.03 | 117 | 58 |
+| Bloom filters | One request id, generated | 1.67 | 56.3 | 34 |
+| Zone maps | Latency over 900 ms, generated | 13.6 | 55.8 | 4.1 |
+| Zone maps | Replies over 1 MB, access log | 88.0 | 115 | 1.3 |
+| Partition pruning | One path, one day, access log | 0.40 | 1.54 | 3.9 |
+| Bitmaps | Server errors in one section, access log | 1.01 | 1.56 | 1.5 |
+| Bitmaps | All info lines, generated | 237 | 288 | 1.2 |
+| All indexes | Server errors in one section, access log | 1.01 | 54.1 | 54 |
+
+The kinds stand in for each other. Without bitmaps, a Bloom filter covers the section and a zone map the status, so the question about server errors stays fast until all of them are gone. Together the indexes take 6% to 10% of the ingest rate and add 4% to 7% to the size on disk.
+
+Hardware: 4 threads of an AMD EPYC 9V45 for the access log and of an EPYC 9V74 for the generated log, commit 4103b91. All seven questions on all six stores are in [results/indexes-access.json](../results/indexes-access.json) and [results/indexes-generated.json](../results/indexes-generated.json), from `go run ./cmd/measure --study indexes`.
+
+## Predicting the time of a query
+
+`explain` ends with the number of lines it expects and the time it expects to take. The planner works out from the footers how many segments it will test, how many values it will decode and compare, and how many bytes and lines it will read and return. Bitmaps give exact counts, zone maps an even spread between the smallest and largest value, and Bloom filters the number of different values. Each unit of work has a cost.
+
+The costs come from 160 questions of ten kinds on both data sets. Half of them set the costs, and the other half test the result:
+
+| Predicted from | Median error | 90th percentile | Within a factor of 2 | Pairs in the right order |
+|---|--:|--:|--:|--:|
+| Compressed bytes to read | 1.55 times | 2.86 times | 64% | 89% |
+| Work expected from the footers | 1.16 times | 1.99 times | 91% | 95% |
+| Work the query really did | 1.08 times | 1.30 times | 99% | |
+
+Setting the costs on one data set and predicting the other gives a median error of 1.41 times in both directions.
+
+The first version set the costs on the expected work and not on the work done. Wrong guesses of row counts then leaked into the costs, and reading lines came out as free. The study also showed that a search for text in a field that holds only numbers read the whole column. Such segments are now skipped, which took that question from 38 ms to 0.07 ms.
+
+Hardware: 4 threads of an AMD EPYC 9V74, commit 4103b91. All questions are in [results/cost.json](../results/cost.json), from `go run ./cmd/measure --study cost`.
+
 ## Running it safely
 
 - With `--fsync always`, the default, and `--fsync interval`, a line is on disk before it is acknowledged. With `never` the operating system decides, and a power cut can lose acknowledged lines: 120 in the 15 cuts above.
