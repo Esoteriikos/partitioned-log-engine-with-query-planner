@@ -19,7 +19,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/index"
-	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/wal"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/vfs"
 )
 
 const (
@@ -106,6 +106,7 @@ type Options struct {
 	TSField   string
 	BlockRows int       // rows per block; default 8192
 	Without   index.Set // kinds of index not to build
+	FS        vfs.FS    // default the operating system's
 }
 
 // Builder accumulates rows for one segment in memory. Blocks are encoded as
@@ -140,6 +141,9 @@ func NewBuilder(opts Options) *Builder {
 	}
 	if opts.TSField == "" {
 		opts.TSField = "ts"
+	}
+	if opts.FS == nil {
+		opts.FS = vfs.OS
 	}
 	return &Builder{opts: opts, fields: map[string]*fieldState{}}
 }
@@ -309,7 +313,8 @@ func (b *Builder) meta() *Meta {
 func (b *Builder) Finish() { b.flushBlock() }
 
 // Seal flushes the open block, writes the segment to path via a temporary
-// file, fsyncs and renames it, and returns the footer.
+// file, fsyncs and renames it, and returns the footer. The directory must
+// exist.
 func (b *Builder) Seal(path string) (*Meta, error) {
 	b.flushBlock()
 	m := b.meta()
@@ -318,11 +323,8 @@ func (b *Builder) Seal(path string) (*Meta, error) {
 		return nil, err
 	}
 	cf := compress(footer)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, err
-	}
 	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := b.opts.FS.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return nil, err
 	}
@@ -358,10 +360,10 @@ func (b *Builder) Seal(path string) (*Meta, error) {
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := b.opts.FS.Rename(tmp, path); err != nil {
 		return nil, err
 	}
-	wal.SyncDir(filepath.Dir(path))
+	b.opts.FS.SyncDir(filepath.Dir(path))
 	return m, nil
 }
 
@@ -386,7 +388,7 @@ type Reader struct {
 	fields map[string]*FieldInfo // nil for a memory view
 	r      io.ReaderAt
 	base   int64 // offset of block data start (headerLen for files, 0 for memory)
-	f      *os.File
+	f      vfs.File
 	path   string
 	size   int64
 }
@@ -417,17 +419,19 @@ type Dict struct {
 var ErrBadSegment = errors.New("segment: bad file")
 
 // Open opens a sealed segment and verifies its header and footer.
-func Open(path string) (*Reader, error) {
-	f, err := os.Open(path)
+func Open(path string) (*Reader, error) { return OpenFS(vfs.OS, path) }
+
+// OpenFS is Open on another file system.
+func OpenFS(fsys vfs.FS, path string) (*Reader, error) {
+	f, err := vfs.Open(fsys, path)
 	if err != nil {
 		return nil, err
 	}
-	st, err := f.Stat()
+	size, err := f.Size()
 	if err != nil {
 		f.Close()
 		return nil, err
 	}
-	size := st.Size()
 	if size < headerLen+16 {
 		f.Close()
 		return nil, fmt.Errorf("%w: %s too short", ErrBadSegment, path)

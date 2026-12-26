@@ -33,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/vfs"
 )
 
 // Policy says when Append returns relative to fsync.
@@ -77,6 +79,7 @@ type Options struct {
 	Policy    Policy
 	Interval  time.Duration // for SyncInterval; default 50ms
 	FileBytes int64         // rotate when a file passes this size; default 64 MiB
+	FS        vfs.FS        // default the operating system's
 	NextSeq   uint64        // lowest sequence to hand out, when the caller knows of later records than the log
 }
 
@@ -101,10 +104,11 @@ var ErrSeqGone = errors.New("wal: requested sequence is no longer on disk")
 // WAL is an open write-ahead log.
 type WAL struct {
 	opts Options
+	fs   vfs.FS
 
 	mu        sync.Mutex
 	cond      *sync.Cond
-	f         *os.File
+	f         vfs.File
 	buf       *bufio.Writer
 	size      int64
 	fileFirst uint64 // first seq of current file (0 if none written yet)
@@ -159,10 +163,13 @@ func Open(opts Options) (*WAL, error) {
 	if opts.FileBytes <= 0 {
 		opts.FileBytes = 64 << 20
 	}
-	if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
+	if opts.FS == nil {
+		opts.FS = vfs.OS
+	}
+	if err := opts.FS.Mkdir(opts.Dir); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, err
 	}
-	w := &WAL{opts: opts, wake: make(chan struct{}, 1), done: make(chan struct{}), nextSeq: 1}
+	w := &WAL{opts: opts, fs: opts.FS, wake: make(chan struct{}, 1), done: make(chan struct{}), nextSeq: 1}
 	w.cond = sync.NewCond(&w.mu)
 	if err := w.recover(); err != nil {
 		return nil, err
@@ -176,13 +183,12 @@ func Open(opts Options) (*WAL, error) {
 }
 
 func (w *WAL) listFiles() ([]fileInfo, error) {
-	entries, err := os.ReadDir(w.opts.Dir)
+	names, err := w.fs.ReadDir(w.opts.Dir)
 	if err != nil {
 		return nil, err
 	}
 	var files []fileInfo
-	for _, e := range entries {
-		name := e.Name()
+	for _, name := range names {
 		if !strings.HasPrefix(name, filePrefix) || !strings.HasSuffix(name, fileSuffix) {
 			continue
 		}
@@ -205,7 +211,7 @@ func (w *WAL) recover() error {
 	}
 	w.files = files
 	for i, fi := range files {
-		last, goodEnd, torn, err := scanFile(&files[i])
+		last, goodEnd, torn, err := scanFile(w.fs, &files[i])
 		if err != nil {
 			return err
 		}
@@ -214,10 +220,10 @@ func (w *WAL) recover() error {
 			if i != len(files)-1 {
 				return fmt.Errorf("wal: %s is damaged at byte %d and is not the newest file", fi.path, goodEnd)
 			}
-			if err := saveCut(fi.path, goodEnd); err != nil {
+			if err := saveCut(w.fs, fi.path, goodEnd); err != nil {
 				return err
 			}
-			if err := os.Truncate(fi.path, goodEnd); err != nil {
+			if err := w.fs.Truncate(fi.path, goodEnd); err != nil {
 				return fmt.Errorf("wal: truncate %s: %w", fi.path, err)
 			}
 		}
@@ -229,7 +235,7 @@ func (w *WAL) recover() error {
 			w.nextSeq = last + 1
 		}
 		if i == len(files)-1 {
-			f, err := os.OpenFile(fi.path, os.O_WRONLY|os.O_APPEND, 0o644)
+			f, err := w.fs.OpenFile(fi.path, os.O_WRONLY|os.O_APPEND, 0o644)
 			if err != nil {
 				return err
 			}
@@ -245,19 +251,19 @@ func (w *WAL) recover() error {
 }
 
 // saveCut copies everything after off to path.cut before it is truncated.
-func saveCut(path string, off int64) error {
-	data, err := os.ReadFile(path)
+func saveCut(fsys vfs.FS, path string, off int64) error {
+	data, err := vfs.ReadFile(fsys, path)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path+".cut", data[off:], 0o644)
+	return vfs.WriteFile(fsys, path+".cut", data[off:])
 }
 
 // scanFile returns the last good sequence, the byte offset where good records
 // end, and how many bytes were torn (0 or 1 records; anything after a bad one
 // is unreadable anyway).
-func scanFile(fi *fileInfo) (last uint64, goodEnd int64, torn int, err error) {
-	f, err := os.Open(fi.path)
+func scanFile(fsys vfs.FS, fi *fileInfo) (last uint64, goodEnd int64, torn int, err error) {
+	f, err := vfs.Open(fsys, fi.path)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -469,11 +475,11 @@ func (w *WAL) rotateLocked() error {
 	}
 	first := w.nextSeq
 	path := filepath.Join(w.opts.Dir, fmt.Sprintf("%s%020d%s", filePrefix, first, fileSuffix))
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := w.fs.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
-	SyncDir(w.opts.Dir)
+	w.fs.SyncDir(w.opts.Dir)
 	w.f = f
 	w.buf = bufio.NewWriterSize(f, 256<<10)
 	w.size = 0
@@ -555,15 +561,6 @@ func (w *WAL) Sync() error {
 	w.synced = w.written
 	w.cond.Broadcast()
 	return nil
-}
-
-// SyncDir makes a create or rename inside dir durable. Windows has no
-// equivalent and orders the metadata itself, so errors are ignored.
-func SyncDir(dir string) {
-	if d, err := os.Open(dir); err == nil {
-		d.Sync()
-		d.Close()
-	}
 }
 
 // LastSeq is the sequence of the newest acknowledged record (0 if none).
@@ -650,7 +647,7 @@ func (w *WAL) Read(from uint64, max int, fn func(Record) error) (int, error) {
 	}
 	n := 0
 	for _, fi := range files[start:] {
-		f, err := os.Open(fi.path)
+		f, err := vfs.Open(w.fs, fi.path)
 		if errors.Is(err, os.ErrNotExist) {
 			return n, ErrSeqGone // pruned since the file list was taken
 		}
@@ -702,7 +699,7 @@ func (w *WAL) Prune(through uint64, retain int) (deleted int, err error) {
 	var rest []fileInfo
 	for i, fi := range w.files {
 		if i < keep && i+1 < len(w.files) && w.files[i+1].first <= through+1 {
-			if e := os.Remove(fi.path); e != nil {
+			if e := w.fs.Remove(fi.path); e != nil {
 				err = e
 				rest = append(rest, fi)
 				continue

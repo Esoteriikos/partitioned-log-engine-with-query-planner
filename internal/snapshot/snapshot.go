@@ -29,6 +29,7 @@ import (
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/engine"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/parallel"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/vfs"
 )
 
 // Store is the object storage a snapshot needs.
@@ -187,7 +188,7 @@ func Restore(ctx context.Context, s Store, prefix, name, dir string) (*Index, er
 	if err := os.WriteFile(filepath.Join(dir, "STORE_ID"), []byte(ix.StoreID+"\n"), 0o644); err != nil {
 		return nil, err
 	}
-	return &ix, engine.WriteManifest(dir, m)
+	return &ix, engine.WriteManifest(vfs.OS, dir, m)
 }
 
 func download(ctx context.Context, s Store, key, file, want string) error {
