@@ -24,7 +24,9 @@ def connect(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, isolation_level=None)
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=FULL")  # fsync on every commit
-    db.execute("PRAGMA cache_size=-65536")
+    # Room for the whole database, so no query pays for pages another evicted.
+    db.execute("PRAGMA cache_size=-3000000")
+    db.execute("PRAGMA mmap_size=3000000000")
     return db
 
 
@@ -79,7 +81,9 @@ def main() -> None:
         elif req["op"] == "query" and db is not None:
             start = time.perf_counter()
             rows = db.execute(f"SELECT raw FROM logs WHERE {req['sql']}").fetchall()
-            reply = {"rows": len(rows), "seconds": time.perf_counter() - start}
+            spent = time.perf_counter() - start
+            plan = db.execute(f"EXPLAIN QUERY PLAN SELECT raw FROM logs WHERE {req['sql']}").fetchall()
+            reply = {"rows": len(rows), "seconds": spent, "plan": "; ".join(p[3] for p in plan)}
         else:
             reply = {"error": f"bad request {req['op']}"}
         print(json.dumps(reply), flush=True)
