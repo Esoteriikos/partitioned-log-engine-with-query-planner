@@ -193,7 +193,7 @@ func (b *binding) leafSkipsSegment(n *node, why *[]string) bool {
 		return true
 	}
 	if len(n.hashes) > 0 {
-		if bl := f.Bloom(); bl != nil && !slices.ContainsFunc(n.hashes, bl.MayContainHash) {
+		if bl := f.Bloom(); bl != nil && !mayContainAny(bl, n.hashes) {
 			if why != nil {
 				*why = append(*why, fmt.Sprintf("bloom %s: value absent", n.field))
 			}
@@ -201,6 +201,15 @@ func (b *binding) leafSkipsSegment(n *node, why *[]string) bool {
 		}
 	}
 	return n.zoneSkips(f.Zone, b.r.Meta().Without, why)
+}
+
+func mayContainAny(b *index.Bloom, hashes []uint64) bool {
+	for _, h := range hashes {
+		if b.MayContainHash(h) {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *binding) leafSkipsBlock(n *node, bi int, why *[]string) bool {
