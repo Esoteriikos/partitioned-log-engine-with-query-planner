@@ -37,7 +37,11 @@ type proc struct {
 
 func startProc(t *testing.T, args ...string) *proc {
 	t.Helper()
-	addr := freeAddr(t)
+	return startProcAt(t, freeAddr(t), args...)
+}
+
+func startProcAt(t *testing.T, addr string, args ...string) *proc {
+	t.Helper()
 	p := &proc{url: "http://" + addr, out: &bytes.Buffer{}}
 	p.cmd = exec.Command(os.Args[0], append(args, "--addr", addr)...)
 	p.cmd.Env = append(os.Environ(), "PLOG_TEST_MAIN=1")
