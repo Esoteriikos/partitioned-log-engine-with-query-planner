@@ -16,8 +16,11 @@ func FuzzParse(f *testing.F) {
 	} {
 		f.Add(q)
 	}
-	opts := Options{Now: time.Unix(1798192800, 0)}
+	// No field is a time here: those are turned into milliseconds on the way
+	// in, so what is printed is not what was typed.
+	opts := Options{Now: time.Unix(1798192800, 0), TSField: "-"}
 	f.Fuzz(func(t *testing.T, q string) {
+		_, _ = Parse(q, Options{}) // with a time field: must not panic
 		e, err := Parse(q, opts)
 		if err != nil {
 			return
