@@ -101,12 +101,19 @@ func (m *Meta) TSZone() index.Zone { return m.Zones[m.TSField] }
 
 var (
 	encoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
-	decoder, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(0))
+	decoder, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(0), zstd.WithDecoderMaxMemory(maxColumnSize))
 )
 
 func compress(b []byte) []byte { return encoder.EncodeAll(b, make([]byte, 0, len(b)/3+64)) }
+
+// decompress expects rlen bytes, but does not set them all aside on the word
+// of a length field alone.
 func decompress(b []byte, rlen int) ([]byte, error) {
-	return decoder.DecodeAll(b, make([]byte, 0, rlen))
+	out, err := decoder.DecodeAll(b, make([]byte, 0, min(rlen, 64*len(b)+1024)))
+	if err == nil && len(out) != rlen {
+		err = fmt.Errorf("segment: %d bytes after decompression, expected %d", len(out), rlen)
+	}
+	return out, err
 }
 
 // Options configures a Builder.
@@ -481,6 +488,14 @@ func OpenFS(fsys vfs.FS, path string) (*Reader, error) {
 		f.Close()
 		return nil, fmt.Errorf("%w: %s footer json: %v", ErrBadSegment, path, err)
 	}
+	if v := binary.LittleEndian.Uint16(hdr[4:]); int(v) != m.Version {
+		f.Close()
+		return nil, fmt.Errorf("%w: %s header version %d, footer version %d", ErrBadSegment, path, v, m.Version)
+	}
+	if err := m.check(size - 16 - clen - headerLen); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%w: %s: %v", ErrBadSegment, path, err)
+	}
 	if m.NoIndexes {
 		m.Without = index.All
 	}
@@ -564,6 +579,9 @@ func (r *Reader) Column(bi int, field string) (vals []Value, bytesRead int, ok b
 				return nil, 0, true, err
 			}
 			vals, err := DecodeColumn(data)
+			if err == nil && len(vals) != bm.Rows {
+				err = fmt.Errorf("segment: column %q has %d values for %d rows", field, len(vals), bm.Rows)
+			}
 			return vals, int(cm.CLen), true, err
 		}
 	}
@@ -578,6 +596,9 @@ func (r *Reader) Raw(bi int) (lines [][]byte, bytesRead int, err error) {
 		return nil, 0, err
 	}
 	lines, err = DecodeRaw(data)
+	if err == nil && len(lines) != bm.Rows {
+		err = fmt.Errorf("segment: %d lines for %d rows", len(lines), bm.Rows)
+	}
 	return lines, int(bm.Raw.CLen), err
 }
 

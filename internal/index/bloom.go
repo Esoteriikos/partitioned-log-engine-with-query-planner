@@ -104,7 +104,7 @@ func (b *Bloom) Bytes() []byte {
 	return out
 }
 
-// BloomFromBytes is the inverse of Bytes.
+// BloomFromBytes is the inverse of Bytes, or nil if data is not a filter.
 func BloomFromBytes(data []byte) *Bloom {
 	if len(data) < 12 {
 		return nil
@@ -113,6 +113,9 @@ func BloomFromBytes(data []byte) *Bloom {
 	b.bits = make([]uint64, (len(data)-12)/8)
 	for i := range b.bits {
 		b.bits[i] = binary.LittleEndian.Uint64(data[12+i*8:])
+	}
+	if b.m == 0 || b.m > 64*uint64(len(b.bits)) || b.k == 0 || b.k > 16 {
+		return nil
 	}
 	return b
 }

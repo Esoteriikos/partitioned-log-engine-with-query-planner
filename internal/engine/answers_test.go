@@ -300,3 +300,39 @@ func TestActiveLimitSealsQuietPartitions(t *testing.T) {
 		t.Fatalf("sealed through %d of %d", st.SealedThrough, st.LastSeq)
 	}
 }
+
+// TestBytesThatAreNotText uses field names and keys that are not UTF-8. They
+// must be found before a seal, after it, and after a restart.
+func TestBytesThatAreNotText(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	e, err := Open(Config{Dir: dir, FsyncPolicy: wal.SyncNever})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		for q, want := range map[string]int{"service = \"a\xfa\"": 2, "service = \"a\"": 1, "note = \"\xff\"": 1} {
+			for _, full := range []bool{false, true} {
+				res, err := e.Query(q, QueryOptions{NoPushdown: full})
+				if err != nil || res.Count != want {
+					t.Errorf("%s, %q, full scan %v: %+v %v, want %d", when, q, full, res, err, want)
+				}
+			}
+		}
+	}
+	if _, err := e.Ingest([][]byte{[]byte("{\"service\":\"a\xfa\",\"note\":\"\xff\"}"), []byte("{\"service\":\"a\xfa\",\"\xfb\":1}"), []byte(`{"service":"a"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	check("before the seal")
+	if _, err := e.Seal(); err != nil {
+		t.Fatal(err)
+	}
+	check("after the seal")
+	e.Close()
+	if e, err = Open(Config{Dir: dir, FsyncPolicy: wal.SyncNever}); err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	check("after a restart")
+}

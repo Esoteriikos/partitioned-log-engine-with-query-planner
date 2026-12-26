@@ -39,6 +39,13 @@ jobs:
       - name: Every power cut, without the race detector
         if: runner.os == 'Linux'
         run: go test ./internal/engine -run PowerLoss -v | grep -v '=== '
+      - name: Fuzz for a few seconds each
+        if: runner.os == 'Linux'
+        run: |
+          go test ./internal/planner -run XXX -fuzz FuzzRoundTrip -fuzztime 15s
+          go test ./internal/planner -run XXX -fuzz FuzzOpen -fuzztime 15s
+          go test ./internal/query -run XXX -fuzz FuzzParse -fuzztime 10s
+          go test ./internal/wal -run XXX -fuzz FuzzStream -fuzztime 10s
       - name: Every system returns the same rows
         if: runner.os == 'Linux'
         run: go run ./cmd/measure --lines 50000 --ingest-lines 10000 --ingest-repeats 1 --rounds 1 --out /tmp/generated.json
