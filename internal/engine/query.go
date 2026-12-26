@@ -17,6 +17,7 @@ import (
 type QueryOptions struct {
 	Limit      int  // max lines returned; 0 means count only
 	NoPushdown bool // read every block of every partition and use no index
+	NoPruning  bool // look into every partition, whatever its key and time
 	Now        time.Time
 }
 
@@ -110,7 +111,7 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 		return nil, err
 	}
 	f := planner.Compile(ex)
-	targets, pruned := e.snapshot(ex, !opts.NoPushdown)
+	targets, pruned := e.snapshot(ex, !opts.NoPushdown && !opts.NoPruning)
 	res := &Result{}
 	res.Stats.PartitionsPruned = pruned
 	res.Stats.Partitions = len(targets)
@@ -258,7 +259,7 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	}
 	f := planner.Compile(ex)
 	popts := planner.Options{FullScan: opts.NoPushdown, Explain: true}
-	targets, pruned := e.snapshot(ex, !opts.NoPushdown)
+	targets, pruned := e.snapshot(ex, !opts.NoPushdown && !opts.NoPruning)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "query: %s\n", ex)
 	lo, hi := planner.TimeRange(ex, e.cfg.TSField)
@@ -312,6 +313,28 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	fmt.Fprintf(&sb, "segments: %d, skipped %d; blocks to scan: %d, skipped %d\n", segs, skipped, blocks, blocksSkipped)
 	fmt.Fprintf(&sb, "estimated read: %s of %s (%.1f%%), rows to evaluate <= %d\n", fmtBytes(est), fmtBytes(total), pct, estRows)
 	return sb.String(), nil
+}
+
+// Estimate returns the work q is expected to take, without doing it.
+func (e *Engine) Estimate(q string, opts QueryOptions) (est planner.Estimate, err error) {
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
+	ex, err := query.Parse(q, query.Options{TSField: e.cfg.TSField, Now: opts.Now})
+	if err != nil {
+		return est, err
+	}
+	f := planner.Compile(ex)
+	targets, _ := e.snapshot(ex, !opts.NoPushdown && !opts.NoPruning)
+	for _, t := range targets {
+		for _, s := range t.sealed {
+			est.Add(f.Plan(s.reader, planner.Options{FullScan: opts.NoPushdown, Explain: true}).Est)
+		}
+		for _, tl := range t.tails {
+			est.Add(f.Plan(tl.r, planner.Options{FullScan: opts.NoPushdown, Explain: true}).Est)
+		}
+	}
+	return est, nil
 }
 
 func fmtMS(ms int64) string {

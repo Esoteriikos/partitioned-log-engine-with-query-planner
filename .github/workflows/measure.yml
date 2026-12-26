@@ -1,16 +1,38 @@
 # Runs cmd/measure on a machine that is doing nothing else. Start it from the
-# Actions tab or with: gh workflow run measure.yml
+# Actions tab or with: gh workflow run measure.yml -f study=systems
 name: measure
 on:
   workflow_dispatch:
     inputs:
+      study:
+        description: systems, indexes or cost
+        type: choice
+        options: [systems, indexes, cost]
+        default: systems
       rounds:
         description: Times each query runs on each system
         default: "20"
 permissions:
   contents: read
 jobs:
+  cost:
+    if: inputs.study == 'cost'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sh scripts/fetch_access_log.sh
+      - run: go run ./cmd/measure --study cost --lines 1000000 --rounds 7 --out results/cost.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-cost
+          path: results/cost.json
+
   measure:
+    if: inputs.study != 'cost'
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +53,7 @@ jobs:
           python-version: "3.13"
       - if: matrix.data == 'access'
         run: sh scripts/fetch_access_log.sh
-      - run: go run ./cmd/measure --data ${{ matrix.data }} --lines ${{ matrix.lines }} --rounds ${{ inputs.rounds }} --out results/${{ matrix.data }}.json
+      - run: go run ./cmd/measure --study ${{ inputs.study }} --data ${{ matrix.data }} --lines ${{ matrix.lines }} --rounds ${{ inputs.rounds }} --out results/${{ inputs.study == 'systems' && matrix.data || format('{0}-{1}', inputs.study, matrix.data) }}.json
       - uses: actions/upload-artifact@v4
         with:
           name: results-${{ matrix.data }}

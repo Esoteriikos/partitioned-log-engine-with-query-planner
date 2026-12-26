@@ -44,7 +44,8 @@ type node struct {
 	null   bool     // mentions null, which no index records
 	hashes []uint64 // the strings it needs one of, for bloom filters; nil if it can match otherwise
 	isNum  bool     // compares with a number
-	op     query.Op
+	op     query.Op // of any comparison
+	like   bool     // a CONTAINS
 	num    float64
 	lit    query.Literal
 }
@@ -81,9 +82,13 @@ func (f *Filter) compile(e query.Expr) *node {
 	for _, s := range stringEqualities(e) {
 		n.hashes = append(n.hashes, index.Hash64(s))
 	}
-	if c, ok := e.(*query.Cmp); ok && c.Value.IsNumeric() {
-		n.isNum, n.op, n.num, n.lit = true, c.Op, c.Value.Num(), c.Value
+	if c, ok := e.(*query.Cmp); ok {
+		n.op = c.Op
+		if c.Value.IsNumeric() {
+			n.isNum, n.num, n.lit = true, c.Value.Num(), c.Value
+		}
 	}
+	_, n.like = e.(*query.Contains)
 	return n
 }
 
@@ -400,13 +405,14 @@ func cmpOrdered[T int64 | float64 | string](a T, op query.Op, b T) bool {
 // SegmentPlan is the planner's decision for one segment.
 type SegmentPlan struct {
 	Skip       bool
-	Reason     string // why, if Explain was asked for
-	Blocks     []int  // blocks to scan (nil if Skip)
-	BlockSkips int    // blocks skipped by block-level checks
-	BlockWhy   string // a sample reason for block skips, if Explain was asked for
-	TotalBytes int64  // compressed bytes of all blocks
-	EstBytes   int64  // compressed bytes the scan will read (columns + raw)
-	EstRows    int    // upper bound on matching rows
+	Reason     string   // why, if Explain was asked for
+	Blocks     []int    // blocks to scan (nil if Skip)
+	BlockSkips int      // blocks skipped by block-level checks
+	BlockWhy   string   // a sample reason for block skips, if Explain was asked for
+	TotalBytes int64    // compressed bytes of all blocks
+	EstBytes   int64    // compressed bytes the scan will read (columns + raw)
+	EstRows    int      // upper bound on matching rows
+	Est        Estimate // the work expected, if Explain was asked for
 
 	b *binding
 }
@@ -414,7 +420,7 @@ type SegmentPlan struct {
 // Options controls Plan.
 type Options struct {
 	FullScan bool // use no index and scan every block
-	Explain  bool // record reasons
+	Explain  bool // record reasons and estimate the work
 }
 
 // Plan decides which blocks of a segment the filter needs.
@@ -424,6 +430,7 @@ func (f *Filter) Plan(r *segment.Reader, opts Options) SegmentPlan {
 	var why *[]string
 	if opts.Explain {
 		why = &[]string{}
+		p.Est.Segments = 1
 	}
 	if opts.FullScan {
 		p.b = &binding{f: f}
@@ -452,6 +459,9 @@ func (f *Filter) Plan(r *segment.Reader, opts Options) SegmentPlan {
 		p.Blocks = append(p.Blocks, i)
 		p.EstBytes += p.b.scanBytes(b)
 		p.EstRows += p.b.estRows(f.root, b)
+		if opts.Explain {
+			p.Est.Add(p.b.estimate(f.root, b))
+		}
 	}
 	return p
 }

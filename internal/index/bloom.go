@@ -3,6 +3,7 @@ package index
 import (
 	"encoding/binary"
 	"math"
+	"math/bits"
 )
 
 // Bloom is a plain bloom filter with k hash functions derived from one
@@ -78,6 +79,19 @@ func (b *Bloom) MayContainHash(h uint64) bool {
 
 // MayContain reports whether s may be present.
 func (b *Bloom) MayContain(s string) bool { return b.MayContainHash(Hash64(s)) }
+
+// Distinct estimates how many different values were added, from the share of
+// bits that are set.
+func (b *Bloom) Distinct() float64 {
+	set := 0
+	for _, w := range b.bits {
+		set += bits.OnesCount64(w)
+	}
+	if uint64(set) >= b.m {
+		return math.Inf(1)
+	}
+	return -float64(b.m) / float64(b.k) * math.Log(1-float64(set)/float64(b.m))
+}
 
 // Bytes serialises the filter: m u64 | k u32 | words.
 func (b *Bloom) Bytes() []byte {
