@@ -4,9 +4,6 @@ name: measure
 on:
   workflow_dispatch:
     inputs:
-      lines:
-        description: Most lines to query
-        default: "2000000"
       rounds:
         description: Times each query runs on each system
         default: "20"
@@ -17,7 +14,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        data: [access, generated]
+        include:
+          - data: access
+            lines: 2000000 # all of it
+          - data: generated
+            lines: 1000000
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -30,7 +31,7 @@ jobs:
           python-version: "3.13"
       - if: matrix.data == 'access'
         run: sh scripts/fetch_access_log.sh
-      - run: go run ./cmd/measure --data ${{ matrix.data }} --lines ${{ inputs.lines }} --rounds ${{ inputs.rounds }} --out results/${{ matrix.data }}.json
+      - run: go run ./cmd/measure --data ${{ matrix.data }} --lines ${{ matrix.lines }} --rounds ${{ inputs.rounds }} --out results/${{ matrix.data }}.json
       - uses: actions/upload-artifact@v4
         with:
           name: results-${{ matrix.data }}

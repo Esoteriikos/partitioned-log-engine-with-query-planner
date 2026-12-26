@@ -64,7 +64,7 @@ var datasets = map[string]dataset{
 		name: "access", file: "data/nasa.jsonl", keyField: "section", span: 24 * time.Hour,
 		source:  "NASA Kennedy Space Center HTTP log, July 1995, https://ita.ee.lbl.gov/html/contrib/NASA-HTTP.html, may be freely redistributed; client addresses left out",
 		fields:  []string{"ts", "section", "method", "path", "protocol", "status", "bytes"},
-		indexes: []string{"section, ts", "status, ts", "path, ts"},
+		indexes: []string{"section, status, ts", "status, ts", "path, ts", "bytes"},
 		questions: []question{
 			{"one path, one day", `path = "/ksc.html" AND ts >= "1995-07-04T00:00:00Z" AND ts < "1995-07-05T00:00:00Z"`,
 				"path = '/ksc.html' AND ts >= " + ms("1995-07-04T00:00:00Z") + " AND ts < " + ms("1995-07-05T00:00:00Z"),
@@ -80,7 +80,7 @@ var datasets = map[string]dataset{
 		name: "generated", keyField: "service", span: time.Hour,
 		source:  "plog gen, seed 1, 8 services over 24 hours",
 		fields:  []string{"ts", "service", "level", "status", "method", "path", "region", "latency_ms", "bytes", "user_id", "request_id", "msg"},
-		indexes: []string{"service, ts", "status, ts", "request_id"},
+		indexes: []string{"service, status, ts", "level", "latency_ms", "request_id"},
 		questions: []question{
 			{"one request id", "", "", nil}, // filled in from the data
 			{"request id never seen", `request_id = "00000000-zzzz"`, "request_id = '00000000-zzzz'", []string{`"request_id":"00000000-zzzz"`}},
@@ -119,6 +119,7 @@ func summarise(d []time.Duration) timing {
 type answer struct {
 	question
 	Rows            int               `json:"rows"`
+	SQLPlan         string            `json:"sqlite_plan"`
 	BytesRead       int64             `json:"bytes_read"`
 	BytesReadNoPush int64             `json:"bytes_read_full_scan"`
 	SegmentsSkipped int               `json:"segments_skipped"`
@@ -184,6 +185,7 @@ func run() error {
 			"Each system has read all of its data once before the timed runs.",
 			"Each query returns every matching line. The engine and SQLite run in one thread inside a process; grep includes starting gzip and grep.",
 			"Within a round the systems take turns, so other load on the machine falls on all of them.",
+			"SQLite has an index suited to every question except the text searches, and a cache that holds its whole database.",
 			"SQLite rows are parsed before its ingest clock starts; the engine's ingest time includes parsing and indexing.",
 			fmt.Sprintf("The engine and SQLite make every %d lines durable with an fsync, except where the system name says otherwise.", batchLines),
 		}}
@@ -267,8 +269,9 @@ func run() error {
 	}{
 		{"plog", func(q question, a *answer) (int, time.Duration, error) { return askPlog(e, q, false, a) }},
 		{"plog, full scan", func(q question, a *answer) (int, time.Duration, error) { return askPlog(e, q, true, a) }},
-		{"sqlite", func(q question, _ *answer) (int, time.Duration, error) {
+		{"sqlite", func(q question, a *answer) (int, time.Duration, error) {
 			r, err := lite.ask(map[string]any{"op": "query", "sql": q.SQL})
+			a.SQLPlan = r.Plan
 			return r.Rows, time.Duration(r.Seconds * float64(time.Second)), err
 		}},
 		{"gzip and grep", func(q question, _ *answer) (int, time.Duration, error) { return grep(files, patterns[q.Name]) }},
@@ -529,6 +532,7 @@ type sqliteReply struct {
 	Seconds float64 `json:"seconds"`
 	Bytes   int64   `json:"bytes"`
 	Version string  `json:"version"`
+	Plan    string  `json:"plan"`
 	Error   string  `json:"error"`
 }
 
