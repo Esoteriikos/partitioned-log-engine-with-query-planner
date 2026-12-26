@@ -12,7 +12,7 @@ import (
 
 func generated(t *testing.T, without index.Set, n int) *Engine {
 	t.Helper()
-	e, err := Open(Config{Dir: t.TempDir(), FsyncPolicy: wal.SyncNever, BlockRows: 200, PartitionSpan: 6 * time.Hour, Without: without})
+	e, err := Open(Config{Dir: t.TempDir(), FsyncPolicy: wal.SyncNever, BlockRows: 50, PartitionSpan: 6 * time.Hour, Without: without})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestEachIndexPays(t *testing.T) {
 		opts    QueryOptions
 		factor  float64 // how much more must be read without it
 	}{
-		{"bitmap", `status = 500 AND level = "error"`, index.Bitmaps, QueryOptions{}, 1.2},
+		{"bitmap", `status = 500 AND level = "error"`, index.Bitmaps, QueryOptions{}, math.Inf(1)},
 		{"bloom", `request_id = "never-seen"`, index.Blooms, QueryOptions{}, math.Inf(1)},
 		{"zone", `ts >= "2026-12-25T10:00:00Z" AND ts < "2026-12-25T10:05:00Z"`, index.Zones, QueryOptions{}, 5},
 		{"pruning", `service = "api" AND ts < "2026-12-25T02:00:00Z"`, 0, QueryOptions{NoPruning: true}, 1},
@@ -53,8 +53,9 @@ func TestEachIndexPays(t *testing.T) {
 			if c.without != 0 {
 				e = generated(t, c.without, n)
 			}
-			c.opts.Limit = n
-			with, err := all.Query(c.q, QueryOptions{Limit: n})
+			// Lines are counted, not returned: reading them costs the same
+			// either way and would hide the difference.
+			with, err := all.Query(c.q, QueryOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,7 +96,8 @@ func TestEstimate(t *testing.T) {
 		{`level IN ("info", "error")`, 1.001},
 		{`NOT level = "info"`, 1.001},
 		{`ts >= "2026-12-25T10:00:00Z" AND ts < "2026-12-25T14:00:00Z"`, 1.1},
-		{`service = "api" AND level = "info"`, 1.3},
+		{`service = "api" AND level = "info"`, 1.001},
+		{`level = "error" AND level = "warn"`, 0},
 		{`service = "api" OR level = "info"`, 1.3},
 	} {
 		est, err := e.Estimate(c.q, QueryOptions{})
@@ -105,6 +107,12 @@ func TestEstimate(t *testing.T) {
 		res, err := e.Query(c.q, QueryOptions{})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if c.off == 0 {
+			if est.Rows != 0 || res.Count != 0 {
+				t.Errorf("%s: expected %.0f lines, found %d, wanted none", c.q, est.Rows, res.Count)
+			}
+			continue
 		}
 		if f := est.Rows / float64(res.Count); f > c.off || f < 1/c.off {
 			t.Errorf("%s: expected %.0f lines, found %d", c.q, est.Rows, res.Count)

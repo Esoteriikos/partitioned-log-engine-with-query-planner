@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/index"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/query"
 	"github.com/Esoteriikos/partitioned-log-engine-with-query-planner/internal/segment"
 )
@@ -45,6 +46,12 @@ func (w *Work) Add(o Work) {
 // Weights is what one unit of each part of a Work costs, in nanoseconds.
 type Weights [Units]float64
 
+// Measured holds the costs found by cmd/measure --study cost on a GitHub
+// Actions runner (AMD EPYC, 4 threads) and recorded in results/cost.json. A
+// slower machine takes longer for all of them, so the order of two estimates
+// holds even where their size does not.
+var Measured = Weights{0, 414, 0, 7.2, 33.6, 1.29, 0.94, 84.6}
+
 // Time turns work into a duration.
 func (c Weights) Time(w Work) time.Duration {
 	ns := 0.0
@@ -85,12 +92,27 @@ func someRow(n float64) float64 { return 1 - math.Exp(-n) }
 func (b *binding) visit(n *node, bm *segment.BlockMeta, p float64, read map[string]float64) float64 {
 	switch n.kind {
 	case nodeAnd: // in the order eval takes: indexed children first
+		var both *index.Bitmap // rows every indexed child accepts
+		for _, k := range n.kids {
+			if k.kind != nodeLeaf {
+				continue
+			}
+			if m := b.bitmap(k); m != nil && both == nil {
+				both = m
+			} else if m != nil {
+				both = both.And(m)
+			}
+		}
 		share := 1.0
-		for _, indexed := range []bool{true, false} {
-			for _, k := range n.kids {
-				if (k.kind == nodeLeaf && b.bitmap(k) != nil) == indexed {
-					share *= b.visit(k, bm, p*someRow(share*float64(bm.Rows)), read)
-				}
+		if both != nil {
+			share = float64(both.CountInRange(bm.FirstRow, bm.FirstRow+bm.Rows)) / float64(bm.Rows)
+			if share == 0 {
+				return 0
+			}
+		}
+		for _, k := range n.kids {
+			if k.kind != nodeLeaf || b.bitmap(k) == nil {
+				share *= b.visit(k, bm, p*someRow(share*float64(bm.Rows)), read)
 			}
 		}
 		return share

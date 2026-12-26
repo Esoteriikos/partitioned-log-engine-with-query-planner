@@ -281,10 +281,12 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	var segs, skipped, blocks, blocksSkipped int
 	var total, est int64
 	var estRows int
+	work := planner.Work{Queries: 1}
 	for _, t := range targets {
 		fmt.Fprintf(&sb, "partition %s/%s\n", t.p.key, t.p.hour)
 		for _, sg := range t.sealed {
 			pl := f.Plan(sg.reader, popts)
+			work.Add(pl.Est)
 			total += pl.TotalBytes
 			segs++
 			name := filepath.Base(sg.reader.Path())
@@ -305,6 +307,8 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 		}
 		for _, tl := range t.tails {
 			pl := f.Plan(tl.r, popts)
+			work.Add(pl.Est)
+			work.Values += float64(len(tl.rows))
 			segs++
 			blocks += len(pl.Blocks)
 			blocksSkipped += pl.BlockSkips
@@ -320,6 +324,7 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 	}
 	fmt.Fprintf(&sb, "segments: %d, skipped %d; blocks to scan: %d, skipped %d\n", segs, skipped, blocks, blocksSkipped)
 	fmt.Fprintf(&sb, "estimated read: %s of %s (%.1f%%), rows to evaluate <= %d\n", fmtBytes(est), fmtBytes(total), pct, estRows)
+	fmt.Fprintf(&sb, "expected: about %.0f lines in %.2f ms\n", work.Rows, planner.Measured.Time(work).Seconds()*1000)
 	return sb.String(), nil
 }
 

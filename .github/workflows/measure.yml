@@ -24,7 +24,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: sh scripts/fetch_access_log.sh
+      - uses: actions/cache@v4 # the archive is not always reachable
+        with:
+          path: data
+          key: access-log-${{ hashFiles('scripts/fetch_access_log.sh', 'internal/clf/*.go') }}
+      - run: test -f data/nasa.jsonl || sh scripts/fetch_access_log.sh
       - run: go run ./cmd/measure --study cost --lines 1000000 --rounds 7 --out results/cost.json
       - uses: actions/upload-artifact@v4
         with:
@@ -51,8 +55,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - if: matrix.data == 'access' # the archive is not always reachable
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: access-log-${{ hashFiles('scripts/fetch_access_log.sh', 'internal/clf/*.go') }}
       - if: matrix.data == 'access'
-        run: sh scripts/fetch_access_log.sh
+        run: test -f data/nasa.jsonl || sh scripts/fetch_access_log.sh
       - run: go run ./cmd/measure --study ${{ inputs.study }} --data ${{ matrix.data }} --lines ${{ matrix.lines }} --rounds ${{ inputs.rounds }} --out results/${{ inputs.study == 'systems' && matrix.data || format('{0}-{1}', inputs.study, matrix.data) }}.json
       - uses: actions/upload-artifact@v4
         with:
