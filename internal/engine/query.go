@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,7 +16,7 @@ import (
 // QueryOptions controls a query.
 type QueryOptions struct {
 	Limit      int  // max lines returned; 0 means count only
-	NoPushdown bool // scan every block (the baseline for measuring pushdown)
+	NoPushdown bool // read every block of every partition and use no index
 	Now        time.Time
 }
 
@@ -53,19 +54,16 @@ type target struct {
 
 // snapshot picks the partitions a query must look at, under the read lock,
 // and returns stable views of their segments.
-func (e *Engine) snapshot(ex query.Expr) ([]target, int) {
-	lo, hi := planner.TimeRange(ex, e.cfg.TSField)
-	keys := planner.KeyValues(ex, e.cfg.KeyField)
+func (e *Engine) snapshot(ex query.Expr, pushdown bool) ([]target, int) {
+	lo, hi := int64(math.MinInt64), int64(math.MaxInt64)
+	var keys []string
+	if pushdown {
+		lo, hi = planner.TimeRange(ex, e.cfg.TSField)
+		keys = planner.KeyValues(ex, e.cfg.KeyField)
+	}
 	keySet := map[string]bool{}
 	for _, k := range keys {
 		keySet[k] = true
-	}
-	loHour, hiHour := hourOf(lo), hourOf(hi)
-	if lo == -1<<63 {
-		loHour = ""
-	}
-	if hi == 1<<63-1 {
-		hiHour = "9999999999"
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -78,7 +76,8 @@ func (e *Engine) snapshot(ex query.Expr) ([]target, int) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		p := e.parts[id]
-		if (keys != nil && !keySet[p.key]) || p.hour < loHour || p.hour > hiHour {
+		from, to := periodRange(p.hour)
+		if (keys != nil && !keySet[p.key]) || to < lo || from > hi {
 			pruned++
 			continue
 		}
@@ -113,7 +112,7 @@ func (e *Engine) Query(q string, opts QueryOptions) (*Result, error) {
 		return nil, err
 	}
 	fields := query.Fields(ex)
-	targets, pruned := e.snapshot(ex)
+	targets, pruned := e.snapshot(ex, !opts.NoPushdown)
 	res := &Result{}
 	res.Stats.PartitionsPruned = pruned
 	res.Stats.Partitions = len(targets)
@@ -260,11 +259,11 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 		return "", err
 	}
 	fields := query.Fields(ex)
-	targets, pruned := e.snapshot(ex)
+	targets, pruned := e.snapshot(ex, !opts.NoPushdown)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "query: %s\n", ex)
 	lo, hi := planner.TimeRange(ex, e.cfg.TSField)
-	if lo != -1<<63 || hi != 1<<63-1 {
+	if lo != math.MinInt64 || hi != math.MaxInt64 {
 		fmt.Fprintf(&sb, "time range: %s .. %s\n", fmtMS(lo), fmtMS(hi))
 	}
 	if keys := planner.KeyValues(ex, e.cfg.KeyField); keys != nil {
@@ -322,6 +321,9 @@ func (e *Engine) Explain(q string, opts QueryOptions) (string, error) {
 }
 
 func fmtMS(ms int64) string {
+	if ms == math.MinInt64 || ms == math.MaxInt64 {
+		return "open"
+	}
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
 }
 
