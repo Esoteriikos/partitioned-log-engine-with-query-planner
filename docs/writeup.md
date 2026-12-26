@@ -153,7 +153,7 @@ The costs come from 160 questions of ten kinds on both data sets. Half of them s
 |---|--:|--:|--:|--:|
 | Compressed bytes to read | 1.55 times | 2.86 times | 64% | 89% |
 | Work expected from the footers | 1.16 times | 1.99 times | 91% | 95% |
-| Work the query really did | 1.08 times | 1.30 times | 99% | |
+| Work the query really did | 1.08 times | 1.30 times | 99% | 97% |
 
 Setting the costs on one data set and predicting the other gives a median error of 1.41 times in both directions.
 
