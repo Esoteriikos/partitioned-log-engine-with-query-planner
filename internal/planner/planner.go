@@ -658,11 +658,7 @@ func KeyValues(e query.Expr, keyField string) []string {
 				out = nil
 				break
 			}
-			key := l.S
-			if key == "" {
-				key = segment.NoKey
-			}
-			out = append(out, key)
+			out = append(out, segment.PartitionKey(l.S))
 		}
 		if out != nil {
 			sort.Strings(out)

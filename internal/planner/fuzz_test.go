@@ -77,6 +77,7 @@ func FuzzRoundTrip(f *testing.F) {
 	f.Add([]byte(`{"a":1,"b":"x"}`+"\n"+`{"a":1.5,"b":null}`+"\n"+`{"a":"1","c":[1,2]}`), uint8(2))
 	f.Add([]byte(`{"a":9007199254740993}`+"\n"+`{"a":9007199254740992}`+"\n"+`{"a":-0.0}`+"\n"+`{"a":1e400}`), uint8(1))
 	f.Add([]byte(`{"":"","b\u0000":"\ud800"}`+"\n"+`{"b":true,"b":false}`+"\n"+"{\"b\":\"\xff\xfe\"}"), uint8(3))
+	f.Add([]byte("{\"\xfa\":null,\"\xfb\":2}"), uint8(1))
 	f.Add(bytes.Join(smallLines(), []byte("\n")), uint8(16))
 	f.Fuzz(func(t *testing.T, data []byte, blockRows uint8) {
 		disk := vfstest.New()

@@ -173,7 +173,7 @@ func ParseLine(line []byte, opts ParseOptions) (Row, error) {
 		if !ok {
 			break
 		}
-		row.set(name, toValue(val))
+		row.set(validName(name), toValue(val))
 	}
 	haveTS := false
 	for i := range row.Fields {
@@ -184,7 +184,7 @@ func ParseLine(line []byte, opts ParseOptions) (Row, error) {
 			}
 		}
 		if f.Name == opts.KeyField {
-			row.Key = f.Value.Canonical()
+			row.Key = PartitionKey(f.Value.Canonical())
 		}
 	}
 	if !haveTS {
@@ -199,6 +199,18 @@ func ParseLine(line []byte, opts ParseOptions) (Row, error) {
 
 // NoKey is the partition of lines whose key field is missing or empty.
 const NoKey = "_"
+
+// PartitionKey is the key of the partition for lines whose key field holds v.
+func PartitionKey(v string) string {
+	if v == "" {
+		return NoKey
+	}
+	return validName(v)
+}
+
+// validName replaces bytes that are not UTF-8. Names and keys are kept in
+// JSON, which would replace them too, and then no longer match.
+func validName(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
 
 // set adds a field or replaces an earlier one of the same name.
 func (r *Row) set(name string, v Value) {
